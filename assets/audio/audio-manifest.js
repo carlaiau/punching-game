@@ -28,5 +28,12 @@ window.AUDIO_MANIFEST = {
     "assets/audio/skeleton-4.mp3",
     "assets/audio/skeleton-5.mp3",
     "assets/audio/skeleton-6.mp3"
+  ],
+  "sheep": [
+    "assets/audio/sheep-1.mp3",
+    "assets/audio/sheep-2.mp3",
+    "assets/audio/sheep-3.mp3",
+    "assets/audio/sheep-4.mp3",
+    "assets/audio/sheep-5.mp3"
   ]
 };

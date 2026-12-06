@@ -53,6 +53,24 @@ window.SPRITE_META = {
         "frames": 4,
         "fps": 8,
         "loop": false
+      },
+      "ride": {
+        "row": 8,
+        "frames": 2,
+        "fps": 6,
+        "loop": true
+      },
+      "ridePunch": {
+        "row": 9,
+        "frames": 3,
+        "fps": 18,
+        "loop": false
+      },
+      "rideHurt": {
+        "row": 10,
+        "frames": 1,
+        "fps": 10,
+        "loop": false
       }
     }
   },
@@ -108,6 +126,24 @@ window.SPRITE_META = {
         "row": 7,
         "frames": 4,
         "fps": 8,
+        "loop": false
+      },
+      "ride": {
+        "row": 8,
+        "frames": 2,
+        "fps": 6,
+        "loop": true
+      },
+      "ridePunch": {
+        "row": 9,
+        "frames": 3,
+        "fps": 18,
+        "loop": false
+      },
+      "rideHurt": {
+        "row": 10,
+        "frames": 1,
+        "fps": 10,
         "loop": false
       }
     }
@@ -232,6 +268,118 @@ window.SPRITE_META = {
         "row": 8,
         "frames": 4,
         "fps": 12,
+        "loop": true
+      }
+    }
+  },
+  "sheep": {
+    "frameW": 64,
+    "frameH": 64,
+    "anchorX": 30,
+    "anchorY": 62,
+    "anims": {
+      "idle": {
+        "row": 0,
+        "frames": 4,
+        "fps": 6,
+        "loop": true
+      },
+      "run": {
+        "row": 1,
+        "frames": 6,
+        "fps": 14,
+        "loop": true
+      },
+      "jump": {
+        "row": 2,
+        "frames": 2,
+        "fps": 8,
+        "loop": false
+      },
+      "fall": {
+        "row": 3,
+        "frames": 1,
+        "fps": 8,
+        "loop": true
+      },
+      "attack": {
+        "row": 4,
+        "frames": 4,
+        "fps": 14,
+        "loop": false
+      },
+      "hurt": {
+        "row": 5,
+        "frames": 2,
+        "fps": 10,
+        "loop": false
+      },
+      "die": {
+        "row": 6,
+        "frames": 4,
+        "fps": 8,
+        "loop": false
+      },
+      "rise": {
+        "row": 7,
+        "frames": 4,
+        "fps": 10,
+        "loop": true
+      }
+    }
+  },
+  "sheep2": {
+    "frameW": 64,
+    "frameH": 64,
+    "anchorX": 30,
+    "anchorY": 62,
+    "anims": {
+      "idle": {
+        "row": 0,
+        "frames": 4,
+        "fps": 6,
+        "loop": true
+      },
+      "run": {
+        "row": 1,
+        "frames": 6,
+        "fps": 14,
+        "loop": true
+      },
+      "jump": {
+        "row": 2,
+        "frames": 2,
+        "fps": 8,
+        "loop": false
+      },
+      "fall": {
+        "row": 3,
+        "frames": 1,
+        "fps": 8,
+        "loop": true
+      },
+      "attack": {
+        "row": 4,
+        "frames": 4,
+        "fps": 14,
+        "loop": false
+      },
+      "hurt": {
+        "row": 5,
+        "frames": 2,
+        "fps": 10,
+        "loop": false
+      },
+      "die": {
+        "row": 6,
+        "frames": 4,
+        "fps": 8,
+        "loop": false
+      },
+      "rise": {
+        "row": 7,
+        "frames": 4,
+        "fps": 10,
         "loop": true
       }
     }

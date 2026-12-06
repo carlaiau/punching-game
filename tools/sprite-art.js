@@ -104,6 +104,8 @@ const CHARS = {
     eye: '#ffd02f', kind: 'zombie', seed: 21,
     shape: [[-5.5, 0], [5.5, 0], [6.5, 6], [7.5, 12], [6.5, 16.5], [-6, 16.5], [-7, 11], [-6, 5]],
   },
+  sheep: { kind: 'sheep', wool: '#f3f0e6', face: '#2c2628', eye: '#ff2a2a', seed: 5 },
+  sheep2: { kind: 'sheep', wool: '#e3d9c4', face: '#4a3a30', eye: '#ffd02f', seed: 9 },
   skeleton: { // clean white bones, cyan eye glow
     thigh: 10.5, shin: 10.5, torso: 16, upper: 9, fore: 9.5, armR: [1.7, 1.5], fistR: 1.9, legR: [2.0, 1.7],
     skin: '#ece6d2', hair: '#ece6d2', shirt: '#ece6d2', pants: '#ece6d2', belt: '#ece6d2', shoe: '#ece6d2',
@@ -301,6 +303,17 @@ function heroAnims() {
       { hipAbs: 56, hipX: 2, torso: -84, head: -4, fLeg: [80, -12], bLeg: [76, -18], fArm: [-120, 10], bArm: [-140, 10] },
       { hipAbs: 57, hipX: 2, torso: -90, head: 0, fLeg: [88, -4], bLeg: [84, -8], fArm: [-95, 5], bArm: [-100, 5] },
     ] },
+    // On the quad bike: hip on the seat, feet on the pegs, hands on the handlebars.
+    { name: 'ride', fps: 6, loop: true, frames: [0, 1].map(b => (
+      { hipAbs: 44 + b, torso: 16, head: 2, fLeg: [82, -84], bLeg: [76, -80], fArm: [58, 44 - b * 4], bArm: [52, 50 - b * 4] })) },
+    { name: 'ridePunch', fps: 18, loop: false, frames: [
+      { hipAbs: 44, torso: 8, fLeg: [82, -84], bLeg: [76, -80], fArm: [30, 125], bArm: [52, 50] },
+      { hipAbs: 44, torso: 22, head: -4, fLeg: [82, -84], bLeg: [76, -80], fArm: [88, 0], bArm: [52, 50] },
+      { hipAbs: 44, torso: 16, fLeg: [82, -84], bLeg: [76, -80], fArm: [66, 40], bArm: [52, 50] },
+    ] },
+    { name: 'rideHurt', fps: 10, loop: false, frames: [
+      { hipAbs: 44, torso: -12, head: -14, fLeg: [82, -84], bLeg: [76, -80], fArm: [140, 40], bArm: [-30, 60] },
+    ] },
   ];
 }
 
@@ -351,9 +364,104 @@ function zombieAnims() {
   ];
 }
 
+// ---------------------------------------------------------------- sheep (four legs, own drawer)
+// pose: { bob, tilt (deg, + = nose up), legs: [frontNear, frontFar, backNear, backFar] (deg, + = forward),
+//         head (deg), mouth (0..1), upside (bool: lying on its back, legs in the air), air }
+function drawSheep(S, P) {
+  const tilt = (P.tilt || 0) * Math.PI / 180;
+  const c0 = [30, 41 + (P.bob || 0) + (P.air || 0)];
+  const rot = ([x, y]) => { const dx = x, dy = y; return [c0[0] + dx * Math.cos(tilt) + dy * Math.sin(tilt), c0[1] - dx * Math.sin(tilt) + dy * Math.cos(tilt)]; };
+  const wool = rgb(S.wool), face = rgb(S.face);
+  const legs = P.legs || [0, 0, 0, 0];
+  const legLen = 10;
+  const drawLeg = (L, hipLocal, ang, k) => {
+    const hip = rot(hipLocal), foot = add(hip, dir(ang - (P.tilt || 0), legLen));
+    L.limb(hip, foot, 1.8, 1.5, mul(face, k));
+    L.disc(foot[0], foot[1], 1.8, mul(0x1a1418, 1));
+  };
+  const frame = new Layer();
+  const far = new Layer();
+  drawLeg(far, [9, 6], legs[1], 0.7); drawLeg(far, [-10, 6], legs[3], 0.7);
+  frame.over(far.finish());
+
+  const body = new Layer();
+  const r = rng(S.seed);
+  body.disc(...rot([-15, -2]), 3.4, wool); // tail
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 7) { // woolly outline
+    const p = rot([Math.cos(a) * 13, Math.sin(a) * 7.5]);
+    body.disc(p[0], p[1], 4.2 + r() * 1.2, wool);
+  }
+  body.poly([rot([-14, -6]), rot([14, -6]), rot([14, 6]), rot([-14, 6])], wool);
+  for (let i = 0; i < 8; i++) { const p = rot([-11 + r() * 22, -5 + r() * 10]); body.set(p[0], p[1], mul(wool, 0.85)); } // curls
+
+  // head
+  const ha = (P.head || 0) * Math.PI / 180;
+  const neck = rot([12, -3]);
+  const hc = add(neck, [Math.cos(-ha) * 6, Math.sin(-ha) * 6 - 1]);
+  const fwd = [Math.cos(-ha), Math.sin(-ha)], dn = [-fwd[1], fwd[0]];
+  const at = (f, d) => [hc[0] + fwd[0] * f + dn[0] * d, hc[1] + fwd[1] * f + dn[1] * d];
+  body.limb(at(-2, 0), at(4, 1.2), 4.2, 3.2, face);                    // long face
+  body.disc(...at(-2, -3.4), 3.6, wool);                                // wool tuft on top
+  body.limb(at(-3.5, -0.5), at(-6.5, 2.5), 1.6, 1.2, face);             // ear
+  body.disc(...at(0.5, -1.2), 2.3, 0xffffff);                          // crazy eye
+  body.set(...at(1.3, -1.6), rgb(S.eye));
+  body.disc(...at(-1.6, -0.6), 1.5, 0xffffff);                         // other eye, looking elsewhere
+  body.set(...at(-2.0, -0.2), rgb(S.eye));
+  const m = P.mouth || 0;
+  if (m > 0.1) { // open, hungry mouth with teeth
+    body.limb(at(4.6, 1.6), at(4.6, 1.6 + m * 3.4), 1.2, 1.4, 0x9a1a24);
+    body.set(...at(5.2, 1.4), 0xffffff); body.set(...at(5.2, 2.2 + m * 2.6), 0xffffff);
+  } else body.set(...at(5, 1.6), 0x140c0e);
+  frame.over(body.finish());
+
+  const near = new Layer();
+  drawLeg(near, [10, 6.5], legs[0], 1); drawLeg(near, [-9, 6.5], legs[2], 1);
+  frame.over(near.finish());
+
+  if (!P.upside) return frame;
+  const flipped = new Layer(); // on its back: flip vertically, rest on the ground
+  for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
+    const ny = 89 - y; const c = frame.get(x, y);
+    if (c >= 0 && ny >= 0 && ny < FH) flipped.set(x, ny, c);
+  }
+  return flipped;
+}
+
+function sheepAnims() {
+  const g = (i, n, amp, ph = 0) => Math.sin(i / n * TAU + ph) * amp;
+  return [
+    { name: 'idle', fps: 6, loop: true, frames: range(4).map(i => ({ bob: i % 2, head: -10 + g(i, 4, 8), mouth: i % 2 ? 0.4 : 0, legs: [4, -4, 4, -4] })) },
+    { name: 'run', fps: 14, loop: true, frames: range(6).map(i => ({ // gallop
+      bob: -Math.abs(g(i, 6, 3)), tilt: g(i, 6, 6), head: -6 + g(i, 6, 6), mouth: 0.6 + g(i, 6, 0.4),
+      legs: [g(i, 6, 40), g(i, 6, 40, 0.6), g(i, 6, 40, Math.PI), g(i, 6, 40, Math.PI + 0.6)] })) },
+    { name: 'jump', fps: 8, loop: false, frames: [
+      { air: -3, tilt: 14, head: 10, mouth: 1, legs: [60, 50, -50, -40] },
+      { air: -3, tilt: 8, head: 6, mouth: 1, legs: [50, 45, -45, -35] },
+    ] },
+    { name: 'fall', fps: 8, loop: true, frames: [{ air: -1, tilt: -8, head: -6, mouth: 0.8, legs: [20, 10, -10, -20] }] },
+    { name: 'attack', fps: 14, loop: false, frames: [ // chomp chomp
+      { tilt: -6, head: -20, mouth: 1, legs: [20, 15, -10, -15] },
+      { tilt: -14, head: -34, mouth: 0, legs: [30, 25, -20, -25] },
+      { tilt: -14, head: -30, mouth: 1, legs: [30, 25, -20, -25] },
+      { tilt: -8, head: -22, mouth: 0, legs: [20, 15, -10, -15] },
+    ] },
+    { name: 'hurt', fps: 10, loop: false, frames: [
+      { tilt: 18, head: 30, mouth: 1, legs: [-20, -30, 30, 20] },
+      { tilt: 22, head: 36, mouth: 0.6, legs: [-25, -35, 35, 25] },
+    ] },
+    { name: 'die', fps: 8, loop: false, frames: [
+      { tilt: 25, head: 30, mouth: 1, legs: [-30, -40, 40, 30] },
+      { tilt: 45, head: 20, mouth: 1, legs: [-50, -40, 50, 40], air: -4 },
+      { upside: true, head: 0, mouth: 1, legs: [10, -10, 10, -10] },
+      { upside: true, head: 0, mouth: 0.3, legs: [20, -20, -20, 20] },
+    ] },
+    { name: 'rise', fps: 10, loop: true, frames: range(4).map(i => ({ tilt: 20, head: 20, mouth: i % 2, legs: [70 + g(i, 4, 20), 60, -20, -20] })) },
+  ];
+}
+
 function buildSheet(charKey) {
   const S = CHARS[charKey];
-  const anims = S.kind === 'zombie' || S.kind === 'skeleton' ? zombieAnims() : heroAnims();
+  const anims = S.kind === 'sheep' ? sheepAnims() : S.kind === 'zombie' || S.kind === 'skeleton' ? zombieAnims() : heroAnims();
   const cols = Math.max(...anims.map(a => a.frames.length));
   const w = cols * FW, h = anims.length * FH;
   const rgba = new Uint8Array(w * h * 4);
@@ -361,7 +469,7 @@ function buildSheet(charKey) {
   anims.forEach((anim, row) => {
     meta.anims[anim.name] = { row, frames: anim.frames.length, fps: anim.fps, loop: anim.loop };
     anim.frames.forEach((pose, col) => {
-      const L = drawFrame(S, pose);
+      const L = S.kind === 'sheep' ? drawSheep(S, pose) : drawFrame(S, pose);
       for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
         const c = L.c[y * FW + x]; if (c < 0) continue;
         const o = ((row * FH + y) * w + col * FW + x) * 4;

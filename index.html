@@ -31,6 +31,7 @@
 <script src="assets/audio/audio-manifest.js"></script>
 <script src="audio.js"></script>
 <script src="supermarket.js"></script>
+<script src="farm.js"></script>
 <script>
 'use strict';
 const canvas = document.getElementById('game');
@@ -60,6 +61,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const diff = key => lerp(DIFF[key][0], DIFF[key][1], lerp(level.diffRange[0], level.diffRange[1], progress()));
 function progress() { return players ? clamp(Math.max(...players.map(p => p.x)) / EXIT_X, 0, 1) : 0; }
 const REVIVE_TICKS = 120;
+const QUAD_MAX = 8.2, QUAD_ACCEL = 0.3, QUAD_BRAKE = 0.55, QUAD_COAST = 0.07, QUAD_HOP = -11.5;
 
 // ---------------------------------------------------------------- levels
 const GROUND_Y = 470;
@@ -90,17 +92,30 @@ const GRAVEYARD = {
   rivers: [[1040, 80], [1600, 90], [2200, 100], [2700, 110], [3250, 115], [3860, 125], [4400, 130], [4880, 135]]
     .map(([x, w]) => ({ x, w })),
 };
-const LEVELS = [GRAVEYARD, SUPERMARKET];
+SUPERMARKET.name = 'Pak n Save';
+const LEVELS = [GRAVEYARD, SUPERMARKET, FARM];
+
+// The playable menu: walk into a doorway to start that level.
+const HUB = {
+  name: 'Menu', theme: 'hub', width: 960, hub: true,
+  enemies: [], enemyName: '', spawnModes: {}, diffRange: [0, 0], dirt: ['#6a6a7a', '#4a4a5a'],
+  solids: [],
+  platforms: [[40, 350, 260], [660, 350, 260], [340, 218, 280]].map(([x, y, w]) => ({ x, y, w, h: 14 })),
+  doors: [{ level: 0, x: 135, y: 350 }, { level: 1, x: 755, y: 350 }, { level: 2, x: 445, y: 218 }],
+};
+const DOOR_W = 70, DOOR_H = 108, DOOR_TICKS = 50;
+const completed = new Set(); // levels finished this session
 
 // The current level's geometry (set by loadLevel)
-let level, LEVEL_W, EXIT_X, solids, platforms, rivers, tombstones;
-function loadLevel(i) {
-  level = LEVELS[i];
+let level, LEVEL_W, EXIT_X, solids, platforms, rivers, tombstones, ramps = [];
+function loadLevel(lv) {
+  level = lv;
   LEVEL_W = level.width; EXIT_X = LEVEL_W - 170;
   solids = level.solids;
   for (const s of solids) if (s.y == null) s.y = GROUND_Y - s.h;
   platforms = level.platforms;
   rivers = level.rivers || [];
+  ramps = level.ramps || [];
   trolleys = (level.trolleys || []).map(makeTrolley);
   tombstones = level.theme !== 'graveyard' ? [] :
     Array.from({ length: 40 }, (_, i) => ({ x: 150 + i * 127 + ((i * 97) % 60), h: 22 + (i * 37) % 18, w: 18 + (i * 13) % 10 }))
@@ -145,7 +160,7 @@ const stars = Array.from({ length: 70 }, (_, i) => ({ x: (i * 137) % W, y: (i * 
 
 // ---------------------------------------------------------------- input
 const keys = new Set(), pressed = new Set();
-const GAME_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyR', 'Digit1', 'Digit2', 'Space', 'Enter', 'KeyP'];
+const GAME_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyR', 'Space', 'Enter', 'KeyP', 'Escape'];
 addEventListener('keydown', e => {
   Sound.start(); // audio may only start after a user gesture
   if (e.code === 'KeyM' && !e.repeat) Sound.toggleMute();
@@ -193,6 +208,22 @@ function moveBody(e) {
   if (e.vy >= 0) for (const p of platforms) {
     if (prevBottom <= p.y && e.y + e.h >= p.y && e.x + e.w > p.x && e.x < p.x + p.w) { e.y = p.y - e.h; e.vy = 0; e.onGround = true; }
   }
+  let onRamp = null;
+  for (const r of ramps) { // ride up the slope; leave the top fast and you fly
+    const c = e.x + e.w / 2;
+    if (c < r.x || c > r.x + r.w) continue;
+    const sy = GROUND_Y - r.h * (c - r.x) / r.w;
+    if (e.vy >= 0 && e.y + e.h >= sy - 1 && prevBottom <= sy + 14) { e.y = sy - e.h; e.vy = 0; e.onGround = true; onRamp = r; }
+  }
+  const lip = onRamp || e.onRamp; // launch as the front wheels reach the top of the ramp
+  if (lip && e.vy >= 0 && e.vx > 0 && e.x + e.w * 0.75 >= lip.x + lip.w && !e.launched) {
+    e.launched = true; onRamp = null;
+    e.vy = -(e.quad ? clamp(2.2 + e.vx * 2.05, 4, 19.5) : 4); e.onGround = false;
+    if (e.quad) { burst(e.x + e.w / 2, e.y + e.h, 8, '#c8a878', 3, 0.2, 4, 20); Sound.whoosh(panOf(e.x)); }
+  }
+  if (e.onGround && !onRamp) e.launched = false;
+  if (!onRamp && !e.onGround) onRamp = null;
+  e.onRamp = onRamp;
   if (e.y + e.h >= GROUND_Y && e.y + e.h - e.vy <= GROUND_Y + 1 && !riverUnder(e)) { e.y = GROUND_Y - e.h; e.vy = 0; e.onGround = true; }
 }
 
@@ -214,25 +245,36 @@ function makePlayer(i) {
       : i === 0 ? { left: ['KeyA'], right: ['KeyD'], jump: ['KeyW'], punch: ['KeyS'] }
                 : { left: ['ArrowLeft'], right: ['ArrowRight'], jump: ['ArrowUp'], punch: ['ArrowDown'] },
     x: 110 + i * 90, y: GROUND_Y - 90, w: 30, h: 90, vx: 0, vy: 0, onGround: true, facing: 1,
+    quad: false, wheelSpin: 0, msg: null, mooCD: 0, doorT: 0,
     hp: P_HP, down: false, hurtT: 0, invulnT: 0, punchT: 0, punchCD: 0, combo: 0, hitSet: new Set(),
     reviveT: 0, anim: 'idle', animT: 0,
   };
 }
 
 // Start (or restart) a level. Kills and time carry over between levels.
+function makePlayers() {
+  const ps = numPlayers === 1 ? [makePlayer(0)] : [makePlayer(0), makePlayer(1)];
+  for (const p of ps) if (level.vehicle === 'quad') { // on a quad bike the whole level
+    p.quad = true; p.w = 64; p.h = 96; p.x = 90 + p.i * 110; p.y = GROUND_Y - p.h;
+  }
+  if (level.hub) ps.forEach((p, i) => { p.x = W / 2 - 45 + i * 60 - (ps.length === 1 ? -30 : 0); });
+  return ps;
+}
 function startLevel(i, keep) {
-  loadLevel(i);
-  players = numPlayers === 1 ? [makePlayer(0)] : [makePlayer(0), makePlayer(1)];
+  loadLevel(LEVELS[i]);
+  players = makePlayers();
   zombies = []; particles = [];
   cam = { x: 0, shake: 0 };
   game = { t: keep ? keep.t : 0, kills: keep ? keep.kills : 0, state: 'play', spawnT: 240, banner: 200, level: i, clearT: 0 };
 }
-function reset() { startLevel(game && game.state !== 'won' ? game.level : 0); }
-// Level select screen (also reachable with ?level=2 in the URL)
-function showMenu() {
-  loadLevel(0); players = [makePlayer(0), makePlayer(1)]; zombies = []; particles = [];
+function reset() { if (!game || game.level < 0) startHub(); else startLevel(game.level); }
+// The playable menu (?level=N in the URL jumps straight into a level)
+function startHub() {
+  loadLevel(HUB);
+  players = makePlayers();
+  zombies = []; particles = [];
   cam = { x: 0, shake: 0 };
-  game = { t: 0, kills: 0, state: 'menu', spawnT: 0, banner: 0, level: 0, clearT: 0 };
+  game = { t: 0, kills: 0, state: 'play', spawnT: 1e9, banner: 0, level: -1, clearT: 0 };
 }
 
 // ---------------------------------------------------------------- particles
@@ -263,7 +305,19 @@ function updatePlayer(p) {
   if (p.hurtT > 0) p.hurtT--;
   if (p.punchCD > 0) p.punchCD--;
 
-  if (!stunned) {
+  if (p.quad && !stunned) { // quad bike: momentum, small hop, ramps for the big stuff
+    let dir = 0;
+    if (c.left.some(k => keys.has(k))) dir -= 1;
+    if (c.right.some(k => keys.has(k))) dir += 1;
+    const rate = !dir ? QUAD_COAST : (p.vx && Math.sign(p.vx) !== dir ? QUAD_BRAKE : QUAD_ACCEL);
+    p.vx = approach(p.vx, dir * QUAD_MAX, rate);
+    if (dir && p.punchT === 0) p.facing = dir;
+    if (c.jump.some(k => pressed.has(k)) && p.onGround) { p.vy = QUAD_HOP; burst(cx(p), feet(p), 6, level.dirt[0], 2.5, 0.2, 3, 16); }
+    if (c.punch.some(k => pressed.has(k)) && p.punchCD === 0) {
+      p.punchT = PUNCH_TIME; p.punchCD = PUNCH_CD; p.hitSet.clear(); p.combo ^= 1;
+      Sound.whoosh(panOf(cx(p)));
+    }
+  } else if (!stunned) {
     let dir = 0;
     if (c.left.some(k => keys.has(k))) dir -= 1;
     if (c.right.some(k => keys.has(k))) dir += 1;
@@ -281,7 +335,8 @@ function updatePlayer(p) {
     p.punchT--;
     const t = PUNCH_TIME - p.punchT;
     if (t >= 3 && t <= 8) {
-      const fist = { x: p.facing > 0 ? p.x + p.w - 4 : p.x - 40, y: p.y + 14, w: 44, h: 30 };
+      const fist = p.quad ? { x: p.facing > 0 ? p.x + p.w - 8 : p.x - 52, y: p.y + 30, w: 60, h: 62 }
+                          : { x: p.facing > 0 ? p.x + p.w - 4 : p.x - 40, y: p.y + 14, w: 44, h: 30 };
       for (const z of zombies) {
         if (!z.hittable || p.hitSet.has(z) || !overlap(fist, z)) continue;
         p.hitSet.add(z);
@@ -291,12 +346,28 @@ function updatePlayer(p) {
     }
   }
 
+  const vxBefore = p.vx;
   moveBody(p);
+  if (p.quad) {
+    p.wheelSpin += p.vx;
+    if (p.mooCD > 0) p.mooCD--;
+    if (p.msg && --p.msg.t <= 0) p.msg = null;
+    const wall = p.hitWall && solids.find(o => p.hitWall > 0 ? Math.abs(o.x - (p.x + p.w)) < 2 : Math.abs(o.x + o.w - p.x) < 2);
+    if (wall && wall.h > 90 && !p.msg) p.msg = { text: 'Too high! Back up and hit the ramp fast', t: 130 };
+    if (p.hitWall && Math.abs(vxBefore) > 2.5) { // bonk! bounce back off the obstacle
+      p.vx = -vxBefore * 0.35; cam.shake = Math.max(cam.shake, 4);
+      Sound.land(panOf(cx(p)));
+      if (wall && wall.type === 'cow' && !p.mooCD) { Sound.moo(panOf(cx(p))); p.mooCD = 90; }
+    }
+    const cow = p.onGround && solids.find(o => o.type === 'cow' && Math.abs(feet(p) - o.y) < 1 && p.x + p.w > o.x && p.x < o.x + o.w);
+    if (cow && !p.mooCD) { Sound.moo(panOf(cx(p))); p.mooCD = 90; }
+  }
   if (p.onGround) { p.safeX = p.x; p.safeY = p.y; }
   if (feet(p) > GROUND_Y + 40) slimePlayer(p);
 
   // animation
-  if (p.hurtT > 0) setAnim(p, 'hurt');
+  if (p.quad) setAnim(p, p.hurtT > 0 ? 'rideHurt' : p.punchT > 0 ? 'ridePunch' : 'ride');
+  else if (p.hurtT > 0) setAnim(p, 'hurt');
   else if (p.punchT > 0) setAnim(p, p.combo ? 'punch' : 'punch2');
   else if (!p.onGround) setAnim(p, p.vy < 0 ? 'jump' : 'fall');
   else if (Math.abs(p.vx) > 0.5) setAnim(p, 'run');
@@ -316,7 +387,7 @@ function hurtPlayer(p, dir) {
 function updateRevives() {
   for (const p of players) {
     if (!p.down) continue;
-    const helper = players.find(o => o !== p && !o.down && Math.abs(cx(o) - cx(p)) < 60 && Math.abs(feet(o) - feet(p)) < 50);
+    const helper = players.find(o => o !== p && !o.down && Math.abs(cx(o) - cx(p)) < (p.quad ? 90 : 60) && Math.abs(feet(o) - feet(p)) < 50);
     p.reviveT = helper ? p.reviveT + 1 : Math.max(0, p.reviveT - 2);
     if (p.reviveT >= REVIVE_TICKS) {
       p.down = false; p.hp = 50; p.invulnT = 90; p.reviveT = 0; p.vy = -6;
@@ -327,10 +398,13 @@ function updateRevives() {
 }
 
 // ---------------------------------------------------------------- zombies
+const ENEMY_SIZE = { sheep: { w: 46, h: 44 }, sheep2: { w: 46, h: 44 } };
 function makeZombie(x, footY, mode, dir, face) {
+  const sheet = level.enemies[Math.floor(Math.random() * level.enemies.length)];
+  const size = ENEMY_SIZE[sheet] || { w: 30, h: 84 };
   const z = {
-    sheet: level.enemies[Math.floor(Math.random() * level.enemies.length)],
-    x, y: footY - 84, w: 30, h: 84, vx: 0, vy: 0, onGround: true, facing: dir,
+    sheet,
+    x, y: footY - size.h, w: size.w, h: size.h, vx: 0, vy: 0, onGround: true, facing: dir,
     hp: diff('hp'), warn: Math.round(diff('warning')), state: 'telegraph', t: 0, mode, face, surfaceY: footY,
     speed: diff('speed') + rand(0, 0.4), smart: Math.random() < diff('riverSense'), jump: rand(-13.5, -15), attackCD: 40, jumpCD: 20,
     hittable: false, anim: 'idle', animT: 0,
@@ -357,6 +431,15 @@ function trySpawn() {
   let roll = Math.random();
   const mode = Object.keys(modes).find(m => (roll -= modes[m]) < 0) || 'ground';
 
+  if (mode === 'edge') { // charge in from the side of the screen (mostly from ahead)
+    const side = Math.random() < 0.7 ? 1 : -1;
+    const x = side > 0 ? cam.x + W + 20 : cam.x - 66;
+    if (x < 0 || x > LEVEL_W - 50) return;
+    const test = { x, y: GROUND_Y - 44, w: 46, h: 44 };
+    if (solids.some(o => overlap(o, test)) || ramps.some(r => x + 23 > r.x && x + 23 < r.x + r.w)) return;
+    makeZombie(x, GROUND_Y, 'edge', -side);
+    return;
+  }
   if (mode === 'roof') { // drop from the ceiling somewhere in view
     for (let tries = 0; tries < 8; tries++) {
       const x = rand(cam.x + 60, cam.x + W - 90);
@@ -396,7 +479,7 @@ function hurtZombie(z, dir, fist) {
   cam.shake = Math.max(cam.shake, 3);
   Sound.hit(panOf(cx(z)));
   burst(fist.x + fist.w / 2, fist.y + 10, 6, '#fff3b0', 4, 0, 3, 10);
-  burst(cx(z), z.y + 25, 6, z.sheet.startsWith('skeleton') ? '#ece6d2' : '#7fbf4f', 3, 0.35, 4, 26);
+  burst(cx(z), z.y + 25, 6, z.sheet.startsWith('skeleton') ? '#ece6d2' : z.sheet.startsWith('sheep') ? '#f3f0e6' : '#7fbf4f', 3, 0.35, 4, 26);
   if (z.hp <= 0) {
     z.state = 'dead'; z.t = 0; z.hittable = false; z.vx = dir * 5; z.vy = -6;
     game.kills++;
@@ -430,6 +513,7 @@ function updateZombie(z) {
       }
       if (z.t >= z.warn) {
         Sound.zombieSpawn(panOf(cx(z)), z.mode, z.sheet);
+        if (z.mode === 'edge') { z.state = 'active'; z.t = 0; z.hittable = true; return; }
         if (z.mode === 'roof') { // tile falls out, skeleton drops down
           z.state = 'drop'; z.t = 0; z.hittable = true; z.y = CEIL_Y - 20; z.vy = 2; z.onGround = false;
           burst(cx(z), CEIL_Y, 14, '#c8ccd0', 4, 0.35, 5, 40);
@@ -479,6 +563,7 @@ function updateZombie(z) {
     }
   }
 
+  if (z.sheet.startsWith('sheep') && Math.random() < 0.004) Sound.baa(panOf(cx(z)));
   // ---- active: chase the nearest standing player
   const targets = players.filter(p => !p.down);
   const tgt = targets.sort((a, b) => Math.hypot(cx(a) - cx(z), feet(a) - feet(z)) - Math.hypot(cx(b) - cx(z), feet(b) - feet(z)))[0];
@@ -487,7 +572,7 @@ function updateZombie(z) {
   const dx = cx(tgt) - cx(z), dy = feet(tgt) - feet(z); // dy < 0: target is higher up
   if (Math.abs(dx) > 6) z.facing = Math.sign(dx);
 
-  if (Math.abs(dx) < 48 && Math.abs(dy) < 60 && z.attackCD === 0 && z.onGround) {
+  if (Math.abs(dx) < (tgt.w + z.w) / 2 + 18 && Math.abs(dy) < 60 && z.attackCD === 0 && z.onGround) {
     z.state = 'attack'; z.t = 0; setAnim(z, 'attack');
   } else {
     let want = Math.abs(dx) > 26 ? Math.sign(dx) : 0;
@@ -528,18 +613,28 @@ function separateZombies() {
   }
 }
 
+// ---------------------------------------------------------------- playable menu
+function updateHub() {
+  if (pressed.has('KeyP')) { // switch 1 / 2 players, keeping where P1 stands
+    const p1 = players[0]; numPlayers = 3 - numPlayers; players = makePlayers();
+    players[0].x = p1.x; players[0].y = p1.y;
+  }
+  for (const p of players) p.x = clamp(p.x, 0, W - p.w);
+  for (const p of players) {
+    const d = HUB.doors.find(d => p.onGround && Math.abs(feet(p) - d.y) < 2 && cx(p) > d.x && cx(p) < d.x + DOOR_W);
+    p.door = d || null;
+    p.doorT = d ? p.doorT + 1 : 0;
+    if (d && p.doorT >= DOOR_TICKS) { Sound.revive(); startLevel(d.level); return; }
+  }
+  updateParticles();
+}
+
 // ---------------------------------------------------------------- main update
 function update() {
-  if (game.state === 'menu') {
-    if (pressed.has('KeyP')) { numPlayers = 3 - numPlayers; players = numPlayers === 1 ? [makePlayer(0)] : [makePlayer(0), makePlayer(1)]; }
-    if (pressed.has('Digit1')) startLevel(0);
-    if (pressed.has('Digit2')) startLevel(1);
-    return;
-  }
   if (pressed.has('KeyR')) reset();
-  if (pressed.has('Escape')) { showMenu(); return; }
+  if (pressed.has('Escape')) { startHub(); return; }
   if (game.state === 'clear') { // short break, then on to the next level
-    if (++game.clearT > 200 || pressed.has('Space') || pressed.has('Enter')) startLevel(game.level + 1, game);
+    if (++game.clearT > 200 || pressed.has('Space') || pressed.has('Enter')) startHub();
     return;
   }
   if (game.state !== 'play') return;
@@ -548,6 +643,7 @@ function update() {
 
   players.forEach(updatePlayer);
   updateRevives();
+  if (level.hub) { updateHub(); return; }
 
   // co-op camera: follow the midpoint, keep both players on screen
   const minX = Math.min(...players.map(p => p.x)), maxX = Math.max(...players.map(p => p.x + p.w));
@@ -570,7 +666,7 @@ function update() {
   if (cam.shake > 0) cam.shake *= 0.85;
 
   if (players.every(p => p.down)) game.state = 'lost';
-  else if (players.every(p => !p.down && p.x > EXIT_X)) game.state = game.level < LEVELS.length - 1 ? 'clear' : 'won';
+  else if (players.every(p => !p.down && p.x > EXIT_X)) { game.state = 'clear'; completed.add(game.level); }
 }
 
 // ---------------------------------------------------------------- drawing
@@ -586,6 +682,8 @@ function drawSprite(sheet, anim, frame, footX, footY, facing, alpha = 1) {
 }
 
 function drawBackground() {
+  if (level.theme === 'hub') { drawHubBackground(); return; }
+  if (level.theme === 'farm') { drawFarmBackground(); return; }
   if (level.theme === 'supermarket') { drawSupermarketBackground(); return; }
   const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
   sky.addColorStop(0, '#120d22'); sky.addColorStop(0.6, '#3a2244'); sky.addColorStop(1, '#7a3b3a');
@@ -611,14 +709,16 @@ function drawLevel() {
   if (level.theme === 'supermarket') drawSupermarketDecor();
   // exit door
   const ex = EXIT_X + ox;
+  if (!level.hub) {
   ctx.fillStyle = '#1c2a22'; ctx.fillRect(ex, GROUND_Y - 130, 90, 130);
   const glow = 0.5 + 0.3 * Math.sin(game.t / 10);
   ctx.fillStyle = `rgba(110,255,150,${glow})`; ctx.fillRect(ex + 10, GROUND_Y - 118, 70, 118);
   ctx.fillStyle = '#d23b3b'; ctx.fillRect(ex + 15, GROUND_Y - 160, 60, 22);
   ctx.fillStyle = '#fff'; ctx.font = 'bold 16px system-ui'; ctx.textAlign = 'center'; ctx.fillText('EXIT', ex + 45, GROUND_Y - 143);
+  }
 
   // ground
-  if (level.theme === 'supermarket') drawSupermarketFloor(); else {
+  if (level.theme === 'supermarket') drawSupermarketFloor(); else if (level.theme === 'farm') drawFarmFloor(); else if (level.theme === 'hub') drawHubFloor(); else {
   ctx.fillStyle = '#2e2420'; ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
   ctx.fillStyle = '#3f5a2c'; ctx.fillRect(0, GROUND_Y, W, 6);
   ctx.fillStyle = '#4f6f36';
@@ -634,6 +734,8 @@ function drawLevel() {
 
   // platforms
   if (level.theme === 'supermarket') drawLightCones();
+  drawRamps();
+  if (level.hub) drawDoors();
   for (const p of platforms) {
     const x = p.x + ox; if (x > W || x + p.w < 0) continue;
     if (p.light) { drawLight(p, x); continue; }
@@ -645,7 +747,7 @@ function drawLevel() {
   // solids
   for (const s of solids) {
     const x = s.x + ox; if (x > W || x + s.w < 0) continue;
-    if (s.type) { drawSupermarketSolid(s, x); continue; }
+    if (s.type) { if (level.theme === 'farm') drawFarmSolid(s, x); else drawSupermarketSolid(s, x); continue; }
     if (s.crate) {
       ctx.fillStyle = '#7a5532'; ctx.fillRect(x, s.y, s.w, s.h);
       ctx.strokeStyle = '#3e2a1a'; ctx.lineWidth = 3; ctx.strokeRect(x + 2, s.y + 2, s.w - 4, s.h - 4);
@@ -676,7 +778,7 @@ function drawCracks(z) {
 }
 
 function drawZombie(z) {
-  if (z.state === 'telegraph') { if (z.mode === 'roof') drawCeilingHole(z); else drawCracks(z); return; }
+  if (z.state === 'telegraph') { if (z.mode === 'roof') drawCeilingHole(z); else if (z.mode === 'edge') drawEdgeWarning(z); else drawCracks(z); return; }
   const fx = cx(z), fy = feet(z);
   const frame = animFrame(z.sheet, z.anim, z.animT);
   if (z.state === 'rise') { // climb up out of the surface, clipped at the surface line
@@ -703,11 +805,24 @@ function drawZombie(z) {
 function drawPlayer(p) {
   const blink = p.invulnT > 0 && !p.down && Math.floor(p.invulnT / 3) % 2 === 0;
   let frame = animFrame(p.sheet, p.anim, p.animT);
-  if (p.anim === 'punch' || p.anim === 'punch2') { // sync the pose with the active hit window
+  if (p.anim === 'punch' || p.anim === 'punch2' || p.anim === 'ridePunch') { // sync the pose with the active hit window
     const t = PUNCH_TIME - p.punchT;
     frame = t < 3 ? 0 : t <= 8 ? 1 : 2;
   }
-  drawSprite(p.sheet, p.anim, frame, cx(p), feet(p), p.facing, blink ? 0.35 : 1);
+  if (p.quad) {
+    drawQuad(p);
+    if (p.down) drawSprite(p.sheet, 'ko', animFrame(p.sheet, 'ko', p.animT), cx(p) - p.facing * 60, feet(p), p.facing);
+    else { const a = riderAnchor(p); drawSprite(p.sheet, p.anim, frame, a.x, a.y, p.facing, blink ? 0.35 : 1); }
+    if (p.msg) {
+      ctx.globalAlpha = Math.min(1, p.msg.t / 30); ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 4;
+      ctx.font = 'bold 15px system-ui'; ctx.textAlign = 'center';
+      ctx.strokeText(p.msg.text, cx(p) - cam.x, p.y - 34); ctx.fillText(p.msg.text, cx(p) - cam.x, p.y - 34); ctx.globalAlpha = 1;
+    }
+  } else drawSprite(p.sheet, p.anim, frame, cx(p), feet(p), p.facing, blink ? 0.35 : 1);
+  if (level.hub && p.doorT > 0) { // filling ring while standing in a doorway
+    ctx.strokeStyle = '#ffe14a'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(cx(p) - cam.x, p.y - 30, 14, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.doorT / DOOR_TICKS); ctx.stroke();
+  }
   // name tag / revive ring
   const x = cx(p) - cam.x;
   if (p.down) {
@@ -720,6 +835,48 @@ function drawPlayer(p) {
   } else {
     ctx.fillStyle = p.color; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center';
     ctx.fillText(p.name, x, p.y - 18);
+  }
+}
+
+function drawEdgeWarning(z) { // flashing "!" at the side of the screen where a sheep will charge in
+  if (Math.floor(z.t / 6) % 2) return;
+  const x = clamp(cx(z) - cam.x, 24, W - 24);
+  ctx.fillStyle = '#ffe14a'; ctx.beginPath(); ctx.arc(x, GROUND_Y - 40, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#1a1820'; ctx.font = 'bold 22px system-ui'; ctx.textAlign = 'center'; ctx.fillText('!', x, GROUND_Y - 32);
+}
+
+const HUB_COLORS = ['#6eff96', '#5ab8ff', '#ff7a5a'];
+function drawHubBackground() {
+  const g = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+  g.addColorStop(0, '#1a1430'); g.addColorStop(1, '#3a2850');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = brickPat; ctx.fillRect(0, 0, W, GROUND_Y); ctx.restore();
+  ctx.fillStyle = '#ffe14a'; ctx.font = 'bold 46px system-ui'; ctx.textAlign = 'center';
+  ctx.shadowColor = '#ff5a8a'; ctx.shadowBlur = 18; ctx.fillText('PUNCHING GAME', W / 2, 64); ctx.shadowBlur = 0;
+}
+function drawHubFloor() {
+  ctx.fillStyle = '#2a2236'; ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+  ctx.fillStyle = '#4a3a5a'; ctx.fillRect(0, GROUND_Y, W, 5);
+  ctx.fillStyle = '#ddd'; ctx.font = '15px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('Jump up to a doorway and stand in it to play', W / 2, GROUND_Y + 30);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 15px system-ui';
+  ctx.fillText(numPlayers === 1 ? '1 PLAYER — press P for 2 players' : '2 PLAYERS — press P for 1 player', W / 2, GROUND_Y + 54);
+}
+function drawDoors() {
+  for (const d of HUB.doors) {
+    const lv = LEVELS[d.level], col = HUB_COLORS[d.level], x = d.x, y = d.y - DOOR_H;
+    const glow = 0.55 + 0.25 * Math.sin(game.t / 12 + d.level);
+    ctx.fillStyle = '#120e1c'; ctx.fillRect(x - 6, y - 6, DOOR_W + 12, DOOR_H + 6);
+    ctx.globalAlpha = glow; ctx.fillStyle = col; ctx.fillRect(x, y, DOOR_W, DOOR_H); ctx.globalAlpha = 1;
+    ctx.fillStyle = '#0008'; ctx.fillRect(x + 8, y + 8, DOOR_W - 16, DOOR_H - 8);
+    ctx.fillStyle = col; ctx.font = 'bold 40px system-ui'; ctx.textAlign = 'center'; ctx.fillText(String(d.level + 1), x + DOOR_W / 2, y + 62);
+    ctx.fillStyle = '#1f1830'; ctx.fillRect(x - 30, y - 34, DOOR_W + 60, 24);
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.strokeRect(x - 30, y - 34, DOOR_W + 60, 24);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 14px system-ui'; ctx.fillText(lv.name, x + DOOR_W / 2, y - 17);
+    if (completed.has(d.level)) { // done!
+      ctx.fillStyle = '#6eff96'; ctx.beginPath(); ctx.arc(x + DOOR_W + 6, y - 6, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#0a2a14'; ctx.font = 'bold 16px system-ui'; ctx.fillText('✓', x + DOOR_W + 6, y);
+    }
   }
 }
 
@@ -752,6 +909,11 @@ function drawParticles() {
 }
 
 function drawHUD() {
+  if (level.hub) {
+    ctx.fillStyle = '#ddd'; ctx.font = '11px system-ui'; ctx.textAlign = 'right';
+    ctx.fillText((Sound.muted ? 'sound off (M)' : 'M: mute') + '  ·  F: fullscreen', W - 20, H - 12);
+    return;
+  }
   const barW = 260;
   players.forEach((p, i) => {
     const x = i === 0 ? 20 : W - 20 - barW;
@@ -779,32 +941,16 @@ function drawHUD() {
     ctx.fillStyle = '#fff'; ctx.font = 'bold 30px system-ui';
     ctx.fillText(`Level ${game.level + 1}: ${level.name}`, W / 2, 128);
     ctx.font = 'bold 20px system-ui';
-    ctx.fillText((level.theme === 'supermarket' ? 'Punch the trolleys into the skeletons! ' : '') + (numPlayers === 1 ? 'Reach the EXIT →' : 'Reach the EXIT together →'), W / 2, 160);
+    const tip = { supermarket: 'Punch the trolleys into the skeletons! ', farm: 'Hit the ramps fast to jump the big stuff! ' }[level.theme] || '';
+    ctx.fillText(tip + (numPlayers === 1 ? 'Reach the EXIT →' : 'Reach the EXIT together →'), W / 2, 160);
     ctx.globalAlpha = 1;
-  }
-  if (game.state === 'menu') {
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 56px system-ui'; ctx.fillText('PUNCHING GAME', W / 2, 150);
-    ctx.font = '18px system-ui'; ctx.fillStyle = '#ccc'; ctx.fillText('Choose a level', W / 2, 200);
-    LEVELS.forEach((lv, i) => {
-      const x = W / 2 + (i - 0.5) * 300;
-      ctx.fillStyle = '#ffffff14'; ctx.fillRect(x - 130, 230, 260, 150);
-      ctx.strokeStyle = '#fff6'; ctx.lineWidth = 2; ctx.strokeRect(x - 130, 230, 260, 150);
-      ctx.fillStyle = '#ffe14a'; ctx.font = 'bold 44px system-ui'; ctx.fillText(String(i + 1), x, 290);
-      ctx.fillStyle = '#fff'; ctx.font = 'bold 22px system-ui'; ctx.fillText(lv.name, x, 330);
-      ctx.fillStyle = '#bbb'; ctx.font = '15px system-ui'; ctx.fillText(`vs ${lv.enemyName}`, x, 356);
-    });
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px system-ui';
-    ctx.fillText(numPlayers === 1 ? '1 PLAYER  (press P for 2 players)' : '2 PLAYERS  (press P for 1 player)', W / 2, 425);
-    ctx.fillStyle = '#ccc'; ctx.font = '16px system-ui'; ctx.fillText('Press 1 or 2 to start', W / 2, 460);
-    return;
   }
   if (game.state === 'clear') {
     ctx.fillStyle = '#000b'; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#6eff96'; ctx.font = 'bold 48px system-ui';
     ctx.fillText(`Level ${game.level + 1} complete!`, W / 2, H / 2 - 20);
     ctx.fillStyle = '#ccc'; ctx.font = '20px system-ui';
-    ctx.fillText(`Next: ${LEVELS[game.level + 1].name} — press Space to go now`, W / 2, H / 2 + 24);
+    ctx.fillText('Back to the menu… (press Space to go now)', W / 2, H / 2 + 24);
     return;
   }
   if (game.state !== 'play') {
@@ -813,7 +959,7 @@ function drawHUD() {
     ctx.font = 'bold 54px system-ui';
     ctx.fillText(game.state === 'won' ? 'You made it out!' : 'Overrun…', W / 2, H / 2 - 10);
     ctx.fillStyle = '#ccc'; ctx.font = '18px system-ui';
-    ctx.fillText(`${game.kills} monsters punched out in ${Math.floor(game.t / 60)}s — press R to play again`, W / 2, H / 2 + 34);
+    ctx.fillText(`${game.kills} monsters punched out in ${Math.floor(game.t / 60)}s — press R to try again, Esc for the menu`, W / 2, H / 2 + 34);
   }
 }
 
@@ -844,7 +990,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 const startAt = parseInt(new URLSearchParams(location.search).get('level'));
-if (startAt >= 1 && startAt <= LEVELS.length) startLevel(startAt - 1); else showMenu();
+if (startAt >= 1 && startAt <= LEVELS.length) startLevel(startAt - 1); else startHub();
 loadImages().then(() => requestAnimationFrame(frame)).catch(() => {
   ctx.fillStyle = '#fff'; ctx.font = '16px system-ui'; ctx.textAlign = 'center';
   ctx.fillText('Could not load assets/*.png — run "python3 -m http.server" in this folder and open localhost:8000', W / 2, H / 2);

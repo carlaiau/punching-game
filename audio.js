@@ -3,9 +3,9 @@
 // (written by tools/cut-sounds.js); otherwise synthesises everything with Web Audio.
 'use strict';
 const Sound = (() => {
-  const manifest = Object.assign({ soundtrack: null, loop: null, zombie: [], punch: [], skeleton: [] }, window.AUDIO_MANIFEST);
+  const manifest = Object.assign({ soundtrack: null, loop: null, zombie: [], punch: [], skeleton: [], sheep: [] }, window.AUDIO_MANIFEST);
   let ac = null, master, musicBus, sfxBus, started = false, muted = false;
-  const buffers = { soundtrack: null, zombie: [], punch: [], skeleton: [] };
+  const buffers = { soundtrack: null, zombie: [], punch: [], skeleton: [], sheep: [] };
 
   async function load(url) {
     const res = await fetch(url);
@@ -24,7 +24,7 @@ const Sound = (() => {
 
     const jobs = [];
     if (manifest.soundtrack) jobs.push(load(manifest.soundtrack).then(b => buffers.soundtrack = b).catch(() => {}));
-    for (const kind of ['zombie', 'punch', 'skeleton'])
+    for (const kind of ['zombie', 'punch', 'skeleton', 'sheep'])
       for (const url of manifest[kind]) jobs.push(load(url).then(b => buffers[kind].push(b)).catch(() => {}));
     await Promise.all(jobs);
 
@@ -139,6 +139,7 @@ const Sound = (() => {
   function zombieSpawn(pan, mode, sheet = 'zombie') {
     if (!ac) return;
     const fromWall = mode === 'wall';
+    if (sheet.startsWith('sheep')) { baa(pan, 0.5); return; }
     if (sheet.startsWith('skeleton')) {
       if (buffers.skeleton.length) playBuffer(buffers.skeleton[Math.floor(Math.random() * buffers.skeleton.length)], pan, 0.45, 0.9 + Math.random() * 0.2);
       else rattle(pan, 0.5);
@@ -154,6 +155,7 @@ const Sound = (() => {
   }
   function zombieDie(pan, sheet = 'zombie') {
     if (!ac) return;
+    if (sheet.startsWith('sheep')) { baa(pan, 0.4, 1.35); return; } // squeaky defeated baa
     if (sheet.startsWith('skeleton')) { // bones clatter to the floor
       if (buffers.skeleton.length) playBuffer(buffers.skeleton[Math.floor(Math.random() * buffers.skeleton.length)], pan, 0.4, 0.75);
       else rattle(pan, 0.45, 16);
@@ -200,6 +202,30 @@ const Sound = (() => {
       o.type = 'sine'; o.frequency.setValueAtTime(300 + Math.random() * 300, bt); o.frequency.exponentialRampToValueAtTime(900, bt + 0.05);
       env(og, bt, 0.005, 0.18, 0.05); o.connect(og); og.connect(panner(pan)); o.start(bt); o.stop(bt + 0.08);
     }
+  }
+  // Sheep: a recorded baa if we have them, otherwise a wobbly synthesised one
+  function baa(pan, vol = 0.3, rate) {
+    if (!ac) return;
+    if (buffers.sheep.length) {
+      playBuffer(buffers.sheep[Math.floor(Math.random() * buffers.sheep.length)], pan, vol, rate || 0.92 + Math.random() * 0.25);
+      return;
+    }
+    const t = ac.currentTime, dur = 0.6, f0 = 330 * (rate || 1) * (0.9 + Math.random() * 0.2);
+    const out = ac.createGain(); env(out, t, 0.04, vol, dur); out.connect(panner(pan));
+    const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f0 * 0.85, t + dur);
+    const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 9; lg.gain.value = f0 * 0.06;
+    lfo.connect(lg); lg.connect(o.frequency);
+    for (const fq of [800, 1250]) { const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = fq; bp.Q.value = 5; o.connect(bp); bp.connect(out); }
+    o.start(t); o.stop(t + dur + 0.1); lfo.start(t); lfo.stop(t + dur + 0.1);
+  }
+  function moo(pan) {
+    if (!ac) return;
+    const t = ac.currentTime, dur = 1.1;
+    const out = ac.createGain(); env(out, t, 0.12, 0.35, dur); out.connect(panner(pan));
+    const o = ac.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(110, t); o.frequency.linearRampToValueAtTime(128, t + 0.3); o.frequency.linearRampToValueAtTime(96, t + dur);
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(400, t); lp.frequency.linearRampToValueAtTime(900, t + 0.4); lp.frequency.linearRampToValueAtTime(350, t + dur);
+    o.connect(lp); lp.connect(out); o.start(t); o.stop(t + dur + 0.1);
   }
   function land(pan) { // skeleton hits the floor
     if (!ac) return;
@@ -284,5 +310,5 @@ const Sound = (() => {
     schedule();
   }
 
-  return { start, toggleMute, zombieSpawn, zombieDie, hit, whoosh, hurt, revive, splash, land, clang, crash, get muted() { return muted; } };
+  return { start, toggleMute, zombieSpawn, zombieDie, hit, whoosh, hurt, revive, splash, land, clang, crash, baa, moo, get muted() { return muted; } };
 })();

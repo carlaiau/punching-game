@@ -1,11 +1,14 @@
 # Punching Game
 
-A 1–2 player co-op pixel-art platformer. Pick a level on the start screen (press **P** there to switch between 1 and 2 players):
+A 1–2 player co-op pixel-art platformer for kids.
+
+The menu is a little room you play in: jump up to a doorway and stand in it to start that level. Press **P** there to switch between 1 and 2 players. Finishing a level brings you back to the room and ticks its door.
 
 1. **Graveyard** — zombies burst out of the ground and brick walls; jump the slime rivers.
-2. **Supermarket** — skeletons drop from the ceiling or rise through the floor; jump the shelving, freezers and checkouts, ride the hanging lights, and punch trolleys into the skeletons (a trolley breaks after 3 skeletons or when it hits something).
+2. **Pak n Save** — skeletons drop from the ceiling or rise through the floor; jump the shelving, freezers and checkouts, ride the hanging lights, and punch trolleys into the skeletons (a trolley breaks after 3 skeletons or when it hits something).
+3. **The Farm** — everyone rides a quad bike. Hop the hay bales, cows and the hatchback; for the farmhouse, garage and ute, take a run-up and hit the ramp fast (too slow and you bounce off and try again). Crazy sheep charge in from the sides.
 
-Get to the EXIT to finish a level. `?level=2` in the URL skips the menu.
+Get to the EXIT to finish a level. `?level=3` in the URL jumps straight into a level.
 
 ## Play
 
@@ -28,6 +31,7 @@ Then open http://localhost:8000.
 
 - `index.html` — the game. Difficulty settings are in the `DIFF` table near the top.
 - `supermarket.js` — level 2: store art and the punchable trolleys.
+- `farm.js` — level 3: farm art, the quad bike and ramps.
 - `audio.js` — soundtrack and sound effects. Uses files in `assets/audio/` when listed in `assets/audio/audio-manifest.js`, otherwise synthesises its own.
 - `tools/sprite-art.js` — the procedural pixel-art characters and their animation poses.
 - `tools/build-sprites.js` — regenerates `assets/*.png`: `node tools/build-sprites.js`
