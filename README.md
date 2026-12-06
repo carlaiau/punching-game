@@ -6,7 +6,7 @@ The menu is a little room you play in: jump up to a doorway and stand in it to s
 
 1. **Graveyard** — zombies burst out of the ground and brick walls; jump the slime rivers.
 2. **Pak n Save** — skeletons drop from the ceiling or rise through the floor; jump the shelving, freezers and checkouts, ride the hanging lights, and punch trolleys into the skeletons (a trolley breaks after 3 skeletons or when it hits something).
-3. **The Farm** — everyone rides a quad bike. Hop the hay bales, cows and the hatchback; for the farmhouse, garage and ute, take a run-up and hit the ramp fast (too slow and you bounce off and try again). Crazy sheep charge in from the sides.
+3. **The Farm** — everyone starts on a quad bike. Hop the hay bales, cows and the hatchback; for the farmhouse, garage and ute, take a run-up and hit the ramp fast (too slow and you bounce off and try again), or get off and climb the ladders. **Hold W / ↑ for 2 seconds** to get on or off your quad, or into or out of the ute (driver + one in the back) or the black car (driver + passenger). Inside a car the sheep can't get you, but you can't punch; cars can jump. Crazy sheep charge in from the sides.
 
 Get to the EXIT to finish a level. `?level=3` in the URL jumps straight into a level.
 

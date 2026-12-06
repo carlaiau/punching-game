@@ -20,11 +20,11 @@ const FARM = {
     { x: 3980, w: 104, h: 70,  type: 'cow', flip: true },
     { x: 4240, w: 168, h: 42,  type: 'hay' },
     { x: 4560, w: 104, h: 70,  type: 'cow' },
-    { x: 5060, w: 176, h: 100, type: 'ute' },
-    { x: 5450, w: 140, h: 64,  type: 'hatch' },
   ],
   // Ramps sit just before the tall obstacles. Hit them fast to clear the jump.
-  ramps: [{ x: 310, w: 170, h: 62 }, { x: 1810, w: 170, h: 50 }, { x: 3150, w: 170, h: 62 }, { x: 4820, w: 170, h: 50 }],
+  ramps: [{ x: 310, w: 170, h: 62 }, { x: 1810, w: 170, h: 50 }, { x: 3150, w: 170, h: 62 }],
+  // Ladders against the tall things, so the whole level can be done on foot. Hold W / up to climb.
+  ladders: [{ x: 572, top: 270 }, { x: 2022, top: 370 }, { x: 3392, top: 294 }],
   platforms: [],
 };
 
@@ -244,7 +244,8 @@ function drawFarmFloor() {
 function drawFarmSolid(s, x) {
   if (s.type === 'cow') { drawCow(s, x); return; }
   if (!s._img) s._img = { farmhouse: farmhouseArt, garage: garageArt, ute: uteArt, hatch: hatchArt, hay: hayArt }[s.type](s);
-  ctx.drawImage(s._img, Math.round(x), s.y);
+  if (s.facing < 0) { ctx.save(); ctx.translate(Math.round(x) + s.w, s.y); ctx.scale(-1, 1); ctx.drawImage(s._img, 0, 0); ctx.restore(); }
+  else ctx.drawImage(s._img, Math.round(x), s.y);
 }
 
 function drawRamps() {
@@ -252,5 +253,52 @@ function drawRamps() {
     const x = r.x - cam.x; if (x > W || x + r.w < 0) continue;
     if (!r._img) r._img = rampArt(r);
     ctx.drawImage(r._img, Math.round(x), GROUND_Y - r.h - 4);
+  }
+}
+
+// ---------------------------------------------------------------- ladders
+const LADDER_W = 26;
+function drawLadders() {
+  for (const l of ladders) {
+    const x = Math.round(l.x - cam.x); if (x > W || x + LADDER_W < 0) continue;
+    ctx.fillStyle = '#8a5a2a'; ctx.fillRect(x, l.top - 6, 4, GROUND_Y - l.top + 6); ctx.fillRect(x + LADDER_W - 4, l.top - 6, 4, GROUND_Y - l.top + 6);
+    ctx.fillStyle = '#b07a3a'; for (let y = l.top + 4; y < GROUND_Y; y += 16) ctx.fillRect(x + 2, y, LADDER_W - 4, 4);
+    ctx.strokeStyle = '#3a2410'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, l.top - 5.5, LADDER_W - 1, GROUND_Y - l.top + 5);
+  }
+}
+
+// ---------------------------------------------------------------- parked quads + drivable cars
+let parkedQuads = [], cars = [];
+const CAR_SPEC = { ute: { max: 8.8, accel: 0.26, hop: -11 }, hatch: { max: 8.4, accel: 0.3, hop: -11.5 } };
+// Where people sit, in the car art (facing right): head centre and the window to show them through.
+const SEATS = {
+  ute:   { driver: { head: [140, 24], clip: [104, 12, 50, 28] }, passenger: { head: [52, 2], clip: [4, -40, 90, 72] } },
+  hatch: { driver: { head: [92, 20], clip: [68, 10, 48, 20] }, passenger: { head: [44, 20], clip: [24, 10, 42, 20] } },
+};
+
+function drawQuadAt(centerX, feetY, facing, spin) {
+  const frames = quadFrames(), k = Math.floor(Math.abs(spin || 0) / 6) % 4;
+  ctx.save(); ctx.translate(Math.round(centerX - cam.x), Math.round(feetY)); if (facing < 0) ctx.scale(-1, 1);
+  ctx.drawImage(frames[k], -24 * SCALE, -34 * SCALE, 48 * SCALE, 34 * SCALE);
+  ctx.restore();
+}
+function drawParkedQuads() { for (const q of parkedQuads) drawQuadAt(q.x, q.feet, q.facing, 0); }
+
+function carImage(c) { return c._img || (c._img = c.type === 'ute' ? uteArt(c) : hatchArt(c)); }
+function drawCar(c) { // a car someone is in: body, then the people in the windows, then glass
+  const x = Math.round(c.x - cam.x); if (x > W + 50 || x + c.w < -50) return;
+  const local = lx => c.facing >= 0 ? c.x + lx : c.x + c.w - lx;
+  ctx.save(); ctx.translate(x + (c.facing < 0 ? c.w : 0), Math.round(c.y)); if (c.facing < 0) ctx.scale(-1, 1);
+  ctx.drawImage(carImage(c), 0, 0); ctx.restore();
+  for (const seat of ['driver', 'passenger']) {
+    const p = c[seat]; if (!p) continue;
+    const S = SEATS[c.type][seat];
+    const [cx0, cy0, cw, ch] = S.clip;
+    const clipX = c.facing >= 0 ? c.x + cx0 : c.x + c.w - cx0 - cw;
+    ctx.save(); ctx.beginPath(); ctx.rect(Math.round(clipX - cam.x), Math.round(c.y + cy0), cw, ch); ctx.clip();
+    const hx = local(S.head[0]) - c.facing * 14, hy = c.y + S.head[1] + 84;
+    drawSprite(p.sheet, 'ride', 0, hx, hy, c.facing >= 0 ? 1 : -1);
+    if (seat === 'driver' || c.type === 'hatch') { ctx.fillStyle = 'rgba(160,215,240,0.28)'; ctx.fillRect(Math.round(clipX - cam.x), Math.round(c.y + cy0), cw, ch); }
+    ctx.restore();
   }
 }

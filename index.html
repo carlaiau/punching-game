@@ -61,6 +61,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const diff = key => lerp(DIFF[key][0], DIFF[key][1], lerp(level.diffRange[0], level.diffRange[1], progress()));
 function progress() { return players ? clamp(Math.max(...players.map(p => p.x)) / EXIT_X, 0, 1) : 0; }
 const REVIVE_TICKS = 120;
+const HOLD_TICKS = 120; // hold W / up this long to get on or off a vehicle
 const QUAD_MAX = 8.2, QUAD_ACCEL = 0.3, QUAD_BRAKE = 0.55, QUAD_COAST = 0.07, QUAD_HOP = -11.5;
 
 // ---------------------------------------------------------------- levels
@@ -107,13 +108,17 @@ const DOOR_W = 70, DOOR_H = 108, DOOR_TICKS = 50;
 const completed = new Set(); // levels finished this session
 
 // The current level's geometry (set by loadLevel)
-let level, LEVEL_W, EXIT_X, solids, platforms, rivers, tombstones, ramps = [];
+let level, LEVEL_W, EXIT_X, solids, platforms, rivers, tombstones, ramps = [], ladders = [];
 function loadLevel(lv) {
   level = lv;
   LEVEL_W = level.width; EXIT_X = LEVEL_W - 170;
-  solids = level.solids;
+  solids = level.solids.map(o => ({ ...o })); // fresh copies: cars get driven away
   for (const s of solids) if (s.y == null) s.y = GROUND_Y - s.h;
-  platforms = level.platforms;
+  ladders = level.ladders || [];
+  platforms = [...level.platforms, ...ladders.map(l => ({ x: l.x - 4, y: l.top, w: LADDER_W + 8, h: 4, ladderTop: true }))];
+  cars = solids.filter(o => level.vehicle && (o.type === 'ute' || o.type === 'hatch'));
+  for (const c of cars) Object.assign(c, { vx: 0, vy: 0, facing: 1, driver: null, passenger: null, launch: true, onGround: true, spin: 0 });
+  parkedQuads = [];
   rivers = level.rivers || [];
   ramps = level.ramps || [];
   trolleys = (level.trolleys || []).map(makeTrolley);
@@ -218,7 +223,7 @@ function moveBody(e) {
   const lip = onRamp || e.onRamp; // launch as the front wheels reach the top of the ramp
   if (lip && e.vy >= 0 && e.vx > 0 && e.x + e.w * 0.75 >= lip.x + lip.w && !e.launched) {
     e.launched = true; onRamp = null;
-    e.vy = -(e.quad ? clamp(2.2 + e.vx * 2.05, 4, 19.5) : 4); e.onGround = false;
+    e.vy = -(e.quad || e.launch ? clamp(2.2 + e.vx * 2.05, 4, 19.5) : 4); e.onGround = false;
     if (e.quad) { burst(e.x + e.w / 2, e.y + e.h, 8, '#c8a878', 3, 0.2, 4, 20); Sound.whoosh(panOf(e.x)); }
   }
   if (e.onGround && !onRamp) e.launched = false;
@@ -293,8 +298,75 @@ function updateParticles() {
 }
 
 // ---------------------------------------------------------------- players
+// ---------------------------------------------------------------- vehicles (farm)
+function onLadder(p) { return !p.quad && !p.car && ladders.find(l => cx(p) > l.x - 8 && cx(p) < l.x + LADDER_W + 8 && feet(p) > l.top + 1 && p.y < GROUND_Y); }
+function vehicleAction(p) { // what holding W / up would do right now
+  if (!level.vehicle || p.down) return null;
+  if (p.car) return p.car.onGround ? { label: 'Get out', run: () => exitCar(p) } : null;
+  if (p.quad) return p.onGround ? { label: 'Get off', run: () => dismountQuad(p) } : null;
+  if (!p.onGround || onLadder(p)) return null;
+  const q = parkedQuads.find(q => Math.abs(q.x - cx(p)) < 50 && Math.abs(q.feet - feet(p)) < 30);
+  if (q) return { label: 'Get on', run: () => mountQuad(p, q) };
+  const car = cars.find(c => cx(p) > c.x - 20 && cx(p) < c.x + c.w + 20 && feet(p) >= c.y - 2 && feet(p) <= c.y + c.h + 4 && (!c.driver || !c.passenger));
+  if (car) return { label: !car.driver ? 'Drive' : car.type === 'ute' ? 'Ride in the back' : 'Get in', run: () => enterCar(p, car) };
+  return null;
+}
+function dismountQuad(p) {
+  parkedQuads.push({ x: cx(p), feet: feet(p), facing: p.facing });
+  const c = cx(p), f = feet(p);
+  p.quad = false; p.w = 30; p.h = 90; p.x = c - 15 - p.facing * 40; p.y = f - 90; // step off beside it
+  p.vx = 0; setAnim(p, 'idle');
+}
+function mountQuad(p, q) {
+  parkedQuads = parkedQuads.filter(o => o !== q);
+  p.quad = true; p.w = 64; p.h = 96; p.x = q.x - 32; p.y = q.feet - 96; p.vx = 0; p.facing = q.facing;
+}
+function enterCar(p, car) {
+  const seat = !car.driver ? 'driver' : 'passenger';
+  car[seat] = p; p.car = car; p.seat = seat; p.vx = 0; p.punchT = 0;
+  solids = solids.filter(o => o !== car); // in use: it moves, so it's no longer an obstacle
+}
+function exitCar(p) {
+  const car = p.car; car[p.seat] = null; p.car = null; p.seat = null;
+  const behind = car.facing > 0 ? car.x - p.w - 6 : car.x + car.w + 6, ahead = car.facing > 0 ? car.x + car.w + 6 : car.x - p.w - 6;
+  const fits = x => x > 0 && x < LEVEL_W - p.w && !solids.some(o => overlap(o, { x, y: feet(car) - p.h, w: p.w, h: p.h }));
+  p.x = fits(behind) ? behind : ahead; p.y = feet(car) - p.h; p.vx = 0; p.vy = -4;
+  if (!car.driver && !car.passenger) { car.vx = 0; solids.push(car); } // parked: an obstacle again
+}
+function updateCars() {
+  for (const car of cars) {
+    if (!car.driver && !car.passenger) continue;
+    const d = car.driver, spec = CAR_SPEC[car.type];
+    let dir = 0;
+    if (d) { if (d.controls.left.some(k => keys.has(k))) dir -= 1; if (d.controls.right.some(k => keys.has(k))) dir += 1; }
+    car.vx = approach(car.vx, dir * spec.max, !dir ? 0.08 : (car.vx && Math.sign(car.vx) !== dir ? 0.5 : spec.accel));
+    if (dir) car.facing = dir;
+    if (d && d.controls.jump.some(k => pressed.has(k)) && car.onGround) { car.vy = spec.hop; burst(cx(car), feet(car), 8, level.dirt[0], 3, 0.2, 4, 18); }
+    const vxB = car.vx;
+    moveBody(car);
+    car.spin += car.vx;
+    if (car.hitWall && Math.abs(vxB) > 2.5) { car.vx = -vxB * 0.3; cam.shake = Math.max(cam.shake, 5); Sound.land(panOf(cx(car))); }
+    for (const z of zombies) { // nudge sheep out of the way (no harm done)
+      if (!z.hittable || Math.abs(car.vx) < 1.5 || !overlap(car, z) || z.state === 'hurt') continue;
+      z.vx = Math.sign(car.vx) * 7; z.vy = -5; z.state = 'hurt'; z.t = 0; Sound.baa(panOf(cx(z)), 0.3, 1.2);
+    }
+    for (const p of [car.driver, car.passenger]) if (p) { p.x = cx(car) - p.w / 2; p.y = feet(car) - p.h; p.vx = car.vx; p.onGround = car.onGround; p.facing = car.facing; }
+  }
+}
+
+function updateHold(p) { // hold W / up for 2 s to get on/off vehicles
+  const holding = p.controls.jump.some(k => keys.has(k));
+  if (!holding) { p.holdT = 0; p.holdLock = false; p.action = null; return; }
+  if (p.holdLock) return;
+  p.holdT++; // keeps counting through the little hop a tap of W / up gives
+  p.action = vehicleAction(p);
+  if (p.action && p.holdT >= HOLD_TICKS) { p.action.run(); p.holdT = 0; p.holdLock = true; p.action = null; Sound.revive(); }
+}
+
 function updatePlayer(p) {
   const c = p.controls;
+  updateHold(p);
+  if (p.car) { p.animT++; return; } // the car moves them (updateCars); no punching inside
   p.animT++;
   if (p.invulnT > 0) p.invulnT--;
   if (p.down) {
@@ -324,7 +396,10 @@ function updatePlayer(p) {
     const speed = p.punchT > 0 && p.onGround ? P_SPEED * 0.35 : P_SPEED;
     p.vx = approach(p.vx, dir * speed, 1.2);
     if (dir && p.punchT === 0) p.facing = dir;
-    if (c.jump.some(k => pressed.has(k)) && p.onGround) { p.vy = P_JUMP; burst(cx(p), feet(p), 5, '#6b5a48', 2, 0.2, 3, 14); }
+    const ladder = onLadder(p);
+    if (ladder && c.jump.some(k => keys.has(k))) { p.vy = -3.6 - GRAVITY; p.climbing = true; } // climb (gravity is added back in moveBody)
+    else if (c.jump.some(k => pressed.has(k)) && p.onGround) { p.vy = P_JUMP; burst(cx(p), feet(p), 5, '#6b5a48', 2, 0.2, 3, 14); }
+    if (!ladder) p.climbing = false;
     if (c.punch.some(k => pressed.has(k)) && p.punchCD === 0) {
       p.punchT = PUNCH_TIME; p.punchCD = PUNCH_CD; p.hitSet.clear(); p.combo ^= 1;
       Sound.whoosh(panOf(cx(p)));
@@ -375,7 +450,7 @@ function updatePlayer(p) {
 }
 
 function hurtPlayer(p, dir) {
-  if (p.down || p.invulnT > 0) return;
+  if (p.down || p.invulnT > 0 || p.car) return; // safe inside a car or the ute
   p.hp = Math.max(0, Math.round(p.hp - diff('damage')));
   p.vx = dir * 6; p.vy = -5; p.hurtT = 16; p.invulnT = 50; p.punchT = 0;
   cam.shake = 6;
@@ -387,7 +462,7 @@ function hurtPlayer(p, dir) {
 function updateRevives() {
   for (const p of players) {
     if (!p.down) continue;
-    const helper = players.find(o => o !== p && !o.down && Math.abs(cx(o) - cx(p)) < (p.quad ? 90 : 60) && Math.abs(feet(o) - feet(p)) < 50);
+    const helper = players.find(o => o !== p && !o.down && !o.car && Math.abs(cx(o) - cx(p)) < (p.quad ? 90 : 60) && Math.abs(feet(o) - feet(p)) < 50);
     p.reviveT = helper ? p.reviveT + 1 : Math.max(0, p.reviveT - 2);
     if (p.reviveT >= REVIVE_TICKS) {
       p.down = false; p.hp = 50; p.invulnT = 90; p.reviveT = 0; p.vy = -6;
@@ -565,7 +640,7 @@ function updateZombie(z) {
 
   if (z.sheet.startsWith('sheep') && Math.random() < 0.004) Sound.baa(panOf(cx(z)));
   // ---- active: chase the nearest standing player
-  const targets = players.filter(p => !p.down);
+  const targets = players.filter(p => !p.down && !p.car);
   const tgt = targets.sort((a, b) => Math.hypot(cx(a) - cx(z), feet(a) - feet(z)) - Math.hypot(cx(b) - cx(z), feet(b) - feet(z)))[0];
   if (!tgt) { z.vx = approach(z.vx, 0, 0.5); moveBody(z); setAnim(z, 'idle'); return; }
 
@@ -649,7 +724,10 @@ function update() {
   const minX = Math.min(...players.map(p => p.x)), maxX = Math.max(...players.map(p => p.x + p.w));
   const target = clamp((minX + maxX) / 2 - W / 2, 0, LEVEL_W - W);
   cam.x += (target - cam.x) * 0.1;
-  for (const p of players) p.x = clamp(p.x, cam.x + 6, cam.x + W - 6 - p.w);
+  for (const p of players) {
+    if (p.car) { p.car.x = clamp(p.car.x, cam.x + 6, cam.x + W - 6 - p.car.w); p.x = cx(p.car) - p.w / 2; }
+    else p.x = clamp(p.x, cam.x + 6, cam.x + W - 6 - p.w);
+  }
 
   // no new zombies while a partner is down, so there's time to revive them
   if (players.every(p => !p.down) && --game.spawnT <= 0) {
@@ -659,6 +737,7 @@ function update() {
   zombies.forEach(updateZombie);
   separateZombies();
   updateTrolleys();
+  updateCars();
   zombies = zombies.filter(z => !(z.state === 'dead' && z.t > 150) && z.state !== 'slimed');
   // zombies that wander far behind are recycled
   zombies = zombies.filter(z => z.x > cam.x - 600 || !z.hittable);
@@ -748,6 +827,7 @@ function drawLevel() {
   for (const s of solids) {
     const x = s.x + ox; if (x > W || x + s.w < 0) continue;
     if (s.type) { if (level.theme === 'farm') drawFarmSolid(s, x); else drawSupermarketSolid(s, x); continue; }
+    if (s.ladderTop) continue;
     if (s.crate) {
       ctx.fillStyle = '#7a5532'; ctx.fillRect(x, s.y, s.w, s.h);
       ctx.strokeStyle = '#3e2a1a'; ctx.lineWidth = 3; ctx.strokeRect(x + 2, s.y + 2, s.w - 4, s.h - 4);
@@ -802,7 +882,22 @@ function drawZombie(z) {
   drawSprite(z.sheet, z.anim, frame, fx, fy, z.facing, alpha);
 }
 
+function drawHoldRing(p) {
+  if (!p.action || p.holdT < 8) return;
+  const x = (p.car ? cx(p.car) : cx(p)) - cam.x, y = (p.car ? p.car.y : p.y) - 30;
+  ctx.strokeStyle = '#ffffff44'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(x, y, 15, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = '#6eff96'; ctx.beginPath(); ctx.arc(x, y, 15, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.holdT / HOLD_TICKS); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'center';
+  ctx.strokeText(p.action.label, x, y - 22); ctx.fillText(p.action.label, x, y - 22);
+}
+
 function drawPlayer(p) {
+  if (p.car) { // drawn in the car's window; just the name tag here
+    ctx.fillStyle = p.color; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(p.name, cx(p) - cam.x + (p.seat === 'driver' ? 24 : -24) * p.facing, p.car.y - 8);
+    drawHoldRing(p);
+    return;
+  }
   const blink = p.invulnT > 0 && !p.down && Math.floor(p.invulnT / 3) % 2 === 0;
   let frame = animFrame(p.sheet, p.anim, p.animT);
   if (p.anim === 'punch' || p.anim === 'punch2' || p.anim === 'ridePunch') { // sync the pose with the active hit window
@@ -819,6 +914,7 @@ function drawPlayer(p) {
       ctx.strokeText(p.msg.text, cx(p) - cam.x, p.y - 34); ctx.fillText(p.msg.text, cx(p) - cam.x, p.y - 34); ctx.globalAlpha = 1;
     }
   } else drawSprite(p.sheet, p.anim, frame, cx(p), feet(p), p.facing, blink ? 0.35 : 1);
+  drawHoldRing(p);
   if (level.hub && p.doorT > 0) { // filling ring while standing in a doorway
     ctx.strokeStyle = '#ffe14a'; ctx.lineWidth = 5;
     ctx.beginPath(); ctx.arc(cx(p) - cam.x, p.y - 30, 14, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.doorT / DOOR_TICKS); ctx.stroke();
@@ -941,7 +1037,7 @@ function drawHUD() {
     ctx.fillStyle = '#fff'; ctx.font = 'bold 30px system-ui';
     ctx.fillText(`Level ${game.level + 1}: ${level.name}`, W / 2, 128);
     ctx.font = 'bold 20px system-ui';
-    const tip = { supermarket: 'Punch the trolleys into the skeletons! ', farm: 'Hit the ramps fast to jump the big stuff! ' }[level.theme] || '';
+    const tip = { supermarket: 'Punch the trolleys into the skeletons! ', farm: 'Hold W / ↑ to get on or off vehicles, or climb ladders! ' }[level.theme] || '';
     ctx.fillText(tip + (numPlayers === 1 ? 'Reach the EXIT →' : 'Reach the EXIT together →'), W / 2, 160);
     ctx.globalAlpha = 1;
   }
@@ -970,6 +1066,7 @@ function render() {
   drawBackground();
   drawLevel();
   drawTrolleys();
+  if (level.vehicle) { drawLadders(); drawParkedQuads(); cars.filter(c => c.driver || c.passenger).forEach(drawCar); }
   zombies.filter(z => z.state === 'dead').forEach(drawZombie);
   zombies.filter(z => z.state !== 'dead').forEach(drawZombie);
   players.filter(p => p.down).forEach(drawPlayer);
