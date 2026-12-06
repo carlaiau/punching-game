@@ -140,6 +140,7 @@ const Sound = (() => {
     if (!ac) return;
     const fromWall = mode === 'wall';
     if (sheet.startsWith('sheep')) { baa(pan, 0.5); return; }
+    if (sheet.startsWith('shark')) { splash(pan); return; }
     if (sheet.startsWith('skeleton')) {
       if (buffers.skeleton.length) playBuffer(buffers.skeleton[Math.floor(Math.random() * buffers.skeleton.length)], pan, 0.45, 0.9 + Math.random() * 0.2);
       else rattle(pan, 0.5);
@@ -156,6 +157,7 @@ const Sound = (() => {
   function zombieDie(pan, sheet = 'zombie') {
     if (!ac) return;
     if (sheet.startsWith('sheep')) { baa(pan, 0.4, 1.35); return; } // squeaky defeated baa
+    if (sheet.startsWith('shark')) { land(pan); return; }               // flop
     if (sheet.startsWith('skeleton')) { // bones clatter to the floor
       if (buffers.skeleton.length) playBuffer(buffers.skeleton[Math.floor(Math.random() * buffers.skeleton.length)], pan, 0.4, 0.75);
       else rattle(pan, 0.45, 16);
@@ -226,6 +228,37 @@ const Sound = (() => {
     o.frequency.setValueAtTime(110, t); o.frequency.linearRampToValueAtTime(128, t + 0.3); o.frequency.linearRampToValueAtTime(96, t + dur);
     const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(400, t); lp.frequency.linearRampToValueAtTime(900, t + 0.4); lp.frequency.linearRampToValueAtTime(350, t + dur);
     o.connect(lp); lp.connect(out); o.start(t); o.stop(t + dur + 0.1);
+  }
+  function chomp(pan) { // two quick jaw snaps
+    if (!ac) return;
+    const t0 = ac.currentTime;
+    for (const dt of [0, 0.11]) {
+      const t = t0 + dt, n = noise(), f = ac.createBiquadFilter(), g = ac.createGain();
+      f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 3; env(g, t, 0.002, 0.6, 0.06);
+      n.connect(f); f.connect(g); g.connect(panner(pan)); n.start(t); n.stop(t + 0.1);
+      const o = ac.createOscillator(), og = ac.createGain(); o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.08);
+      env(og, t, 0.002, 0.4, 0.08); o.connect(og); og.connect(panner(pan)); o.start(t); o.stop(t + 0.12);
+    }
+  }
+  function gull(pan) { // seagull squawk: a few falling squeals
+    if (!ac) return;
+    const t0 = ac.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const t = t0 + i * 0.16, o = ac.createOscillator(), g = ac.createGain(), bp = ac.createBiquadFilter();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(900, t + 0.12);
+      bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 2;
+      env(g, t, 0.01, 0.08, 0.12); o.connect(bp); bp.connect(g); g.connect(panner(pan)); o.start(t); o.stop(t + 0.15);
+    }
+  }
+  function seal(pan) { // seal bark: short gruff "ork ork"
+    if (!ac) return;
+    const t0 = ac.currentTime;
+    for (let i = 0; i < 2; i++) {
+      const t = t0 + i * 0.22, o = ac.createOscillator(), g = ac.createGain(), lp = ac.createBiquadFilter();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(260, t); o.frequency.linearRampToValueAtTime(190, t + 0.14);
+      lp.type = 'lowpass'; lp.frequency.value = 1100; env(g, t, 0.01, 0.16, 0.14);
+      o.connect(lp); lp.connect(g); g.connect(panner(pan)); o.start(t); o.stop(t + 0.18);
+    }
   }
   function land(pan) { // skeleton hits the floor
     if (!ac) return;
@@ -310,5 +343,5 @@ const Sound = (() => {
     schedule();
   }
 
-  return { start, toggleMute, zombieSpawn, zombieDie, hit, whoosh, hurt, revive, splash, land, clang, crash, baa, moo, get muted() { return muted; } };
+  return { start, toggleMute, zombieSpawn, zombieDie, hit, whoosh, hurt, revive, splash, land, clang, crash, baa, moo, chomp, gull, seal, get muted() { return muted; } };
 })();

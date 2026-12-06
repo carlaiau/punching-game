@@ -104,6 +104,18 @@ const CHARS = {
     eye: '#ffd02f', kind: 'zombie', seed: 21,
     shape: [[-5.5, 0], [5.5, 0], [6.5, 6], [7.5, 12], [6.5, 16.5], [-6, 16.5], [-7, 11], [-6, 5]],
   },
+  shark: { // grey shark on legs, white belly, huge teeth
+    thigh: 10, shin: 10, torso: 18, upper: 7, fore: 7, armR: [3.4, 2.2], fistR: 1.4, legR: [4.4, 3.8],
+    skin: '#7f93a6', hair: '#7f93a6', shirt: '#7f93a6', pants: '#7f93a6', belt: '#7f93a6', shoe: '#5e6f80',
+    belly: '#eef2f4', eye: '#101418', kind: 'shark', seed: 4,
+    shape: [[-6.5, 0], [6.5, 0], [8.5, 6], [9, 12], [7.5, 18], [-6, 18], [-8.5, 12], [-7.5, 5]],
+  },
+  shark2: { // darker blue-grey
+    thigh: 10, shin: 10, torso: 18, upper: 7, fore: 7, armR: [3.6, 2.3], fistR: 1.5, legR: [4.6, 3.9],
+    skin: '#5c7389', hair: '#5c7389', shirt: '#5c7389', pants: '#5c7389', belt: '#5c7389', shoe: '#43566a',
+    belly: '#dfe8ee', eye: '#101418', kind: 'shark', seed: 8,
+    shape: [[-7, 0], [7, 0], [9, 6], [9.5, 12], [8, 18], [-6.5, 18], [-9, 12], [-8, 5]],
+  },
   sheep: { kind: 'sheep', wool: '#f3f0e6', face: '#2c2628', eye: '#ff2a2a', seed: 5 },
   sheep2: { kind: 'sheep', wool: '#e3d9c4', face: '#4a3a30', eye: '#ffd02f', seed: 9 },
   skeleton: { // clean white bones, cyan eye glow
@@ -174,6 +186,7 @@ function drawFrame(S, pose) {
     if (S.kind === 'hero2') L.limb(sh, lerp(sh, elbow, 0.2), S.armR[0] + 0.5, S.armR[0] + 0.3, C(k)(S.shirt));
     if (S.wrap) L.limb(lerp(elbow, hand, 0.6), lerp(elbow, hand, 0.85), S.armR[1] + 0.3, S.armR[1] + 0.3, C(k)(S.wrap));
     const fist = add(hand, dir(a + e, 1.5));
+    if (S.kind === 'shark') { L.limb(hand, add(hand, dir(a + e + 25, 4)), 2, 0.6, C(k)(S.skin)); return; } // flipper tip
     L.disc(fist[0], fist[1], S.fistR, C(k)(S.fist || S.skin));
     if (S.kind === 'zombie') { // claws
       const tip = add(fist, dir(a + e, 3.2));
@@ -198,11 +211,17 @@ function drawFrame(S, pose) {
     for (const [s0, w] of [[7, 4.5], [9.4, 5.3], [11.8, 5.6], [14.2, 5]]) body.limb(pt(-w * 0.75, s0 + 0.6), pt(w, s0), 1.05, 1.05, bone);
     body.limb(pt(4.5, 7), pt(5.2, 14.5), 0.9, 0.9, bone); // sternum
   } else body.poly(S.shape.map(([f, s]) => pt(f, s)), k1(S.shirt));
+  if (S.kind === 'shark') {
+    body.poly([pt(-12, 22), pt(-5, 13), pt(-3, 17)], k1(S.skin));            // dorsal fin
+    body.poly([pt(-6, 3), pt(-15, 9), pt(-12, 1), pt(-15, -6)], k1(S.skin)); // tail fin
+    body.poly([pt(2, 1), pt(7, 1), pt(8.5, 7), pt(8.5, 13), pt(6.5, 17), pt(3, 16)], k1(S.belly)); // white belly
+  }
   if (S.kind === 'zombie') { // tears in the shirt show skin
     const r = rng(S.seed);
     for (let i = 0; i < 7; i++) { const p = pt(-5 + r() * 10, 4 + r() * 10); body.disc(p[0], p[1], 0.8 + r() * 0.9, k1(S.skin)); }
   }
-  if (S.kind !== 'skeleton') {
+  if (S.kind === 'shark') { /* no clothes; the head joins the body */ }
+  else if (S.kind !== 'skeleton') {
     body.poly([pt(-6.5, -3), pt(6.5, -3), pt(6.8, 4), pt(-6.8, 4)], k1(S.pants));
     body.poly([pt(-6.8, 2.6), pt(6.8, 2.6), pt(6.8, 4.1), pt(-6.8, 4.1)], k1(S.belt));
     body.limb(neck, lerp(neck, headC, 0.6), 2.8, 2.8, k1(S.skin));
@@ -236,6 +255,17 @@ function drawHead(L, S, c, fw, up, P) {
     L.disc(...at(3, 3.4), 2, hair);
     for (let f = -6; f <= 1; f++) dot(at(f, 3.2), rgb('#d8433a')); // headband
     dot(at(3.2, 0.2), 0x1a1418); dot(at(3.2, -0.8), 0x1a1418);
+  } else if (S.kind === 'shark') {
+    const belly = rgb(S.belly), gum = 0x8a1a28, tooth = 0xffffff;
+    const open = 1.2 + P.open * 1.6;                                       // jaw gap
+    L.disc(...at(-1, 1), 6.4, skin);                                       // head
+    L.limb(at(1, 1.5), at(9, 1), 5, 3, skin);                              // long snout
+    L.limb(at(0, -3 - open), at(8, -2.5 - open), 3.4, 2.4, belly);         // lower jaw
+    L.limb(at(1, -1 - open / 2), at(8.5, -1.4 - open / 2), open / 2 + 0.6, open / 2, gum); // mouth
+    for (let f = 1.5; f <= 8.5; f += 1.4) { dot(at(f, -0.6), tooth); dot(at(f + 0.4, -1.4), tooth); }                 // top teeth
+    for (let f = 2; f <= 8; f += 1.4) { dot(at(f, -1.6 - open), tooth); dot(at(f + 0.4, -0.8 - open), tooth); }     // bottom teeth
+    dot(at(3, 3.4), rgb(S.eye)); dot(at(3.6, 3.8), 0xffffff);             // beady eye
+    for (let g = 0; g < 3; g++) dot(at(-3 - g * 1.2, 0), mul(skin, 0.6)), dot(at(-3 - g * 1.2, -1), mul(skin, 0.6)); // gills
   } else if (S.kind === 'skeleton') {
     L.disc(...at(-0.3, 0.6), 6.1, skin);                     // cranium
     L.disc(...at(2.6, -2.6), 3.3, skin);                     // cheekbone / upper jaw
@@ -461,7 +491,7 @@ function sheepAnims() {
 
 function buildSheet(charKey) {
   const S = CHARS[charKey];
-  const anims = S.kind === 'sheep' ? sheepAnims() : S.kind === 'zombie' || S.kind === 'skeleton' ? zombieAnims() : heroAnims();
+  const anims = S.kind === 'sheep' ? sheepAnims() : ['zombie', 'skeleton', 'shark'].includes(S.kind) ? zombieAnims() : heroAnims();
   const cols = Math.max(...anims.map(a => a.frames.length));
   const w = cols * FW, h = anims.length * FH;
   const rgba = new Uint8Array(w * h * 4);

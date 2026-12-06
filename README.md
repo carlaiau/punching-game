@@ -8,6 +8,8 @@ The menu is a little room you play in: jump up to a doorway and stand in it to s
 2. **Pak n Save** — skeletons drop from the ceiling or rise through the floor; jump the shelving, freezers and checkouts, ride the hanging lights, and punch trolleys into the skeletons (a trolley breaks after 3 skeletons or when it hits something).
 3. **The Farm** — everyone starts on a quad bike. Hop the hay bales, cows and the hatchback; for the farmhouse, garage and ute, take a run-up and hit the ramp fast (too slow and you bounce off and try again), or get off and climb the ladders. **Hold W / ↑ for 2 seconds** to get on or off your quad, or into or out of the ute (driver + one in the back) or the black car (driver + passenger). Inside a car the sheep can't get you, but you can't punch; cars can jump. Crazy sheep charge in from the sides.
 
+4. **The Esplanade** — a long seafront promenade. Jump the handrails, parked cars, benches and the seal monument. Seagulls and seals are friendly; sharks fin through the surf, leap onto the promenade and come after you with massive teeth.
+
 Get to the EXIT to finish a level. `?level=3` in the URL jumps straight into a level.
 
 ## Play
@@ -31,7 +33,8 @@ Then open http://localhost:8000.
 
 - `index.html` — the game. Difficulty settings are in the `DIFF` table near the top.
 - `supermarket.js` — level 2: store art and the punchable trolleys.
-- `farm.js` — level 3: farm art, the quad bike and ramps.
+- `farm.js` — level 3: farm art, the quad bike, ramps, ladders and drivable cars.
+- `beach.js` — level 4: seafront art, seagulls and seals.
 - `audio.js` — soundtrack and sound effects. Uses files in `assets/audio/` when listed in `assets/audio/audio-manifest.js`, otherwise synthesises its own.
 - `tools/sprite-art.js` — the procedural pixel-art characters and their animation poses.
 - `tools/build-sprites.js` — regenerates `assets/*.png`: `node tools/build-sprites.js`
