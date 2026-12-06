@@ -244,10 +244,11 @@ let players, zombies, particles, cam, game;
 let numPlayers = 2; // 1 or 2: press the 1 / 2 keys on the menu screens
 // Characters to choose from on the select screen
 const HEROES = [
-  { sheet: 'hero1', name: 'Jack' },
-  { sheet: 'hero2', name: 'Ruby' },
-  { sheet: 'hero3', name: 'Bella' },
-  { sheet: 'hero4', name: 'Sky' },
+  { sheet: 'hero1', name: 'Lenny' },
+  { sheet: 'hero2', name: 'Goldie' },
+  { sheet: 'hero3', name: 'Sarah' },
+  { sheet: 'hero4', name: 'Frankie' },
+  { sheet: 'hero5', name: 'Carl' },
 ];
 let picks = ['hero1', 'hero2']; // which character each player chose
 
@@ -336,7 +337,7 @@ function drawSelect() {
     ctx.restore();
     ctx.fillStyle = '#fff'; ctx.font = 'bold 26px system-ui'; ctx.fillText(hero.name, px + jig, 462);
     for (let h = 0; h < HEROES.length; h++) { // which of the four you're on
-      ctx.fillStyle = h === s.idx ? col : '#ffffff44'; ctx.beginPath(); ctx.arc(px - 27 + h * 18, 478, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = h === s.idx ? col : '#ffffff44'; ctx.beginPath(); ctx.arc(px - (HEROES.length - 1) * 9 + h * 18, 478, 5, 0, Math.PI * 2); ctx.fill();
     }
     if (!s.ready) { // arrows
       const pulse = 0.6 + 0.4 * Math.sin(game.t / 8);

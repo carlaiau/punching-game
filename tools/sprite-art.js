@@ -86,6 +86,12 @@ const CHARS = {
     wrap: '#c8372d', fist: null, kind: 'hero1',
     shape: [[-5, 0], [5, 0], [6.5, 6], [8.5, 12], [7, 17.5], [-6, 17.5], [-7.5, 12], [-6, 5]],
   },
+  hero5: { // Carl: built like hero1, browner skin, olive pants
+    thigh: 11, shin: 11, torso: 17, upper: 9, fore: 9, armR: [3.8, 3.2], fistR: 3.7, legR: [4.4, 3.7],
+    skin: '#b97a50', hair: '#1c1814', shirt: '#eceef2', pants: '#5c6b34', belt: '#3a2a1a', shoe: '#3a2e26',
+    wrap: '#2f7fd8', fist: null, kind: 'hero1',
+    shape: [[-5, 0], [5, 0], [6.5, 6], [8.5, 12], [7, 17.5], [-6, 17.5], [-7.5, 12], [-6, 5]],
+  },
   hero3: { // long brunette hair, teal top, blue leggings, white trainers
     thigh: 11, shin: 11, torso: 16, upper: 9, fore: 9, armR: [3.2, 2.8], fistR: 3.4, legR: [4.0, 3.4],
     skin: '#e6b08a', hair: '#5a321c', shirt: '#2a9c8c', pants: '#34488c', belt: '#1e2a52', shoe: '#f2f2f2',

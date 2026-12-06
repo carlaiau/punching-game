@@ -2,7 +2,7 @@
 
 A 1–2 player co-op pixel-art platformer for kids.
 
-It starts on a character select screen with four fighters: Jack, Ruby, Bella (long brunette hair) and Sky (long blonde hair). Each player changes character with left/right and picks with down (up to change your mind); two players can't pick the same one. Press **1** or **2** there, or in the menu room, for one or two players — with one player, either key set works.
+It starts on a character select screen with five fighters: Lenny, Goldie, Sarah (long brunette hair), Frankie (long blonde hair) and Carl. Each player changes character with left/right and picks with down (up to change your mind); two players can't pick the same one. Press **1** or **2** there, or in the menu room, for one or two players — with one player, either key set works.
 
 The menu is a little room you play in: jump up to a doorway and stand in it to start that level. Press **Esc** there to go back and change characters. Finishing a level brings you back to the room and ticks its door.
 
