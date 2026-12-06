@@ -509,7 +509,7 @@ function updateZombie(z) {
       if (z.t % 6 === 0) {
         if (z.mode === 'ground') burst(cx(z) + rand(-12, 12), z.surfaceY, 2, level.dirt[0], 2.5, 0.25, 3, 18);
         else if (z.mode === 'roof') burst(cx(z) + rand(-18, 18), CEIL_Y, 1, '#c8ccd0', 1, 0.15, 3, 50);
-        else burst(z.face.x, rand(z.face.s.y + 10, GROUND_Y - 10), 2, '#8d4b40', 2.5, 0.3, 3, 18);
+        else if (z.mode === 'wall') burst(z.face.x, rand(z.face.s.y + 10, GROUND_Y - 10), 2, '#8d4b40', 2.5, 0.3, 3, 18);
       }
       if (z.t >= z.warn) {
         Sound.zombieSpawn(panOf(cx(z)), z.mode, z.sheet);
@@ -985,8 +985,14 @@ let last = performance.now(), acc = 0;
 const STEP = 1000 / 60;
 function frame(now) {
   acc += Math.min(100, now - last); last = now;
-  while (acc >= STEP) { update(); pressed.clear(); acc -= STEP; }
-  render();
+  // An error in one frame must never freeze the game: log it once and keep going.
+  try {
+    while (acc >= STEP) { update(); pressed.clear(); acc -= STEP; }
+    render();
+  } catch (err) {
+    acc = 0; pressed.clear();
+    if (!frame.reported) { frame.reported = true; console.error('Game error (game keeps running):', err); }
+  }
   requestAnimationFrame(frame);
 }
 const startAt = parseInt(new URLSearchParams(location.search).get('level'));
