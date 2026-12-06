@@ -2,7 +2,9 @@
 
 A 1–2 player co-op pixel-art platformer for kids.
 
-The menu is a little room you play in: jump up to a doorway and stand in it to start that level. Press **P** there to switch between 1 and 2 players. Finishing a level brings you back to the room and ticks its door.
+It starts on a character select screen with four fighters: Jack, Ruby, Bella (long brunette hair) and Sky (long blonde hair). Each player changes character with left/right and picks with down (up to change your mind); two players can't pick the same one. Press **1** or **2** there, or in the menu room, for one or two players — with one player, either key set works.
+
+The menu is a little room you play in: jump up to a doorway and stand in it to start that level. Press **Esc** there to go back and change characters. Finishing a level brings you back to the room and ticks its door.
 
 1. **Graveyard** — zombies burst out of the ground and brick walls; jump the slime rivers.
 2. **Pak n Save** — skeletons drop from the ceiling or rise through the floor; jump the shelving, freezers and checkouts, ride the hanging lights, and punch trolleys into the skeletons (a trolley breaks after 3 skeletons or when it hits something).

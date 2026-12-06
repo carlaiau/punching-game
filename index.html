@@ -166,7 +166,7 @@ const stars = Array.from({ length: 70 }, (_, i) => ({ x: (i * 137) % W, y: (i * 
 
 // ---------------------------------------------------------------- input
 const keys = new Set(), pressed = new Set();
-const GAME_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyR', 'Space', 'Enter', 'KeyP', 'Escape'];
+const GAME_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyR', 'Space', 'Enter', 'KeyP', 'Escape', 'Digit1', 'Digit2'];
 addEventListener('keydown', e => {
   Sound.start(); // audio may only start after a user gesture
   if (e.code === 'KeyM' && !e.repeat) Sound.toggleMute();
@@ -241,11 +241,19 @@ function animFrame(sheet, name, t) {
 
 // ---------------------------------------------------------------- state
 let players, zombies, particles, cam, game;
-let numPlayers = 2; // chosen on the menu with P
+let numPlayers = 2; // 1 or 2: press the 1 / 2 keys on the menu screens
+// Characters to choose from on the select screen
+const HEROES = [
+  { sheet: 'hero1', name: 'Jack' },
+  { sheet: 'hero2', name: 'Ruby' },
+  { sheet: 'hero3', name: 'Bella' },
+  { sheet: 'hero4', name: 'Sky' },
+];
+let picks = ['hero1', 'hero2']; // which character each player chose
 
 function makePlayer(i) {
   return {
-    i, sheet: i === 0 ? 'hero1' : 'hero2', name: `P${i + 1}`, color: i === 0 ? '#8ab4ff' : '#ff8a7a',
+    i, sheet: picks[i], name: `P${i + 1}`, color: i === 0 ? '#8ab4ff' : '#ff8a7a',
     controls: numPlayers === 1 // solo: both key sets drive the one hero
       ? { left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], jump: ['KeyW', 'ArrowUp'], punch: ['KeyS', 'ArrowDown'] }
       : i === 0 ? { left: ['KeyA'], right: ['KeyD'], jump: ['KeyW'], punch: ['KeyS'] }
@@ -275,6 +283,75 @@ function startLevel(i, keep) {
 }
 function reset() { if (!game || game.level < 0) startHub(); else startLevel(game.level); }
 // The playable menu (?level=N in the URL jumps straight into a level)
+// Character select: each player picks with left/right and confirms with down (up to change their mind)
+function startSelect() {
+  loadLevel(HUB); players = []; zombies = []; particles = [];
+  cam = { x: 0, shake: 0 };
+  const idx = picks.map(sh => Math.max(0, HEROES.findIndex(h => h.sheet === sh)));
+  game = { t: 0, kills: 0, state: 'select', level: -1, goT: 0, sel: [0, 1].map(i => ({ idx: idx[i], ready: false, shake: 0, readyT: 0 })) };
+}
+function selectKeys(i) {
+  if (numPlayers === 1) return { left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], pick: ['KeyS', 'ArrowDown'], back: ['KeyW', 'ArrowUp'] };
+  return i === 0 ? { left: ['KeyA'], right: ['KeyD'], pick: ['KeyS'], back: ['KeyW'] }
+                 : { left: ['ArrowLeft'], right: ['ArrowRight'], pick: ['ArrowDown'], back: ['ArrowUp'] };
+}
+function updateSelect() {
+  game.t++;
+  if (pressed.has('Digit1')) numPlayers = 1;
+  if (pressed.has('Digit2')) numPlayers = 2;
+  const hit = ks => ks.some(k => pressed.has(k));
+  for (let i = 0; i < numPlayers; i++) {
+    const s = game.sel[i], k = selectKeys(i);
+    if (s.shake > 0) s.shake--;
+    if (!s.ready) {
+      if (hit(k.left)) { s.idx = (s.idx + HEROES.length - 1) % HEROES.length; Sound.whoosh(i ? 0.4 : -0.4); }
+      if (hit(k.right)) { s.idx = (s.idx + 1) % HEROES.length; Sound.whoosh(i ? 0.4 : -0.4); }
+      if (hit(k.pick)) {
+        const taken = game.sel.some((o, j) => j !== i && j < numPlayers && o.ready && o.idx === s.idx);
+        if (taken) { s.shake = 24; Sound.land(0); } else { s.ready = true; s.readyT = 0; Sound.revive(); }
+      }
+    } else { s.readyT++; if (hit(k.back)) s.ready = false; }
+  }
+  if (game.sel.slice(0, numPlayers).every(s => s.ready)) {
+    if (++game.goT > 45) { picks = game.sel.map(s => HEROES[s.idx].sheet); startHub(); }
+  } else game.goT = 0;
+}
+function drawSelect() {
+  drawHubBackground();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 24px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('CHOOSE YOUR FIGHTER', W / 2, 104);
+  const xs = numPlayers === 1 ? [W / 2] : [W / 2 - 230, W / 2 + 230];
+  xs.forEach((px, i) => {
+    const s = game.sel[i], hero = HEROES[s.idx], m = META[hero.sheet], col = i ? '#ff8a7a' : '#8ab4ff';
+    const jig = s.shake ? Math.sin(s.shake * 1.5) * 6 : 0;
+    ctx.fillStyle = '#0006'; ctx.fillRect(px - 150 + jig, 122, 300, 380);
+    ctx.strokeStyle = s.ready ? '#6eff96' : col; ctx.lineWidth = 3; ctx.strokeRect(px - 150 + jig, 122, 300, 380);
+    ctx.fillStyle = col; ctx.font = 'bold 22px system-ui'; ctx.fillText(numPlayers === 1 ? 'PLAYER' : `P${i + 1}`, px + jig, 152);
+    // the character, big, facing the other player
+    const anim = s.ready ? 'punch' : 'idle', a = m.anims[anim];
+    const f = s.ready ? Math.floor(s.readyT / 5) % a.frames : animFrame(hero.sheet, 'idle', game.t);
+    const sc = 4, footX = px + jig, footY = 430, face = numPlayers === 2 && i === 1 ? -1 : 1;
+    ctx.save(); ctx.translate(footX, footY); ctx.scale(face, 1); ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(IMG[hero.sheet], f * m.frameW, a.row * m.frameH, m.frameW, m.frameH, -m.anchorX * sc, -m.anchorY * sc, m.frameW * sc, m.frameH * sc);
+    ctx.restore();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 26px system-ui'; ctx.fillText(hero.name, px + jig, 462);
+    for (let h = 0; h < HEROES.length; h++) { // which of the four you're on
+      ctx.fillStyle = h === s.idx ? col : '#ffffff44'; ctx.beginPath(); ctx.arc(px - 27 + h * 18, 478, 5, 0, Math.PI * 2); ctx.fill();
+    }
+    if (!s.ready) { // arrows
+      const pulse = 0.6 + 0.4 * Math.sin(game.t / 8);
+      ctx.globalAlpha = pulse; ctx.fillStyle = col; ctx.font = 'bold 40px system-ui';
+      ctx.fillText('◀', px - 118 + jig, 300); ctx.fillText('▶', px + 118 + jig, 300); ctx.globalAlpha = 1;
+    }
+    const keyHelp = numPlayers === 1 ? '◀ ▶ change · ▼ pick' : i === 0 ? 'A / D change · S pick' : '← / → change · ↓ pick';
+    ctx.font = 'bold 15px system-ui';
+    ctx.fillStyle = s.ready ? '#6eff96' : s.shake ? '#ff6b6b' : '#ddd';
+    ctx.fillText(s.ready ? 'READY!  (▲ to change)' : s.shake ? 'Already taken — pick another!' : keyHelp, px + jig, 496);
+  });
+  ctx.fillStyle = '#ccc'; ctx.font = '15px system-ui';
+  ctx.fillText(numPlayers === 1 ? '1 PLAYER — press 2 for two players (either key set works)' : '2 PLAYERS — press 1 for one player', W / 2, 528);
+}
+
 function startHub() {
   loadLevel(HUB);
   players = makePlayers();
@@ -704,8 +781,9 @@ function separateZombies() {
 
 // ---------------------------------------------------------------- playable menu
 function updateHub() {
-  if (pressed.has('KeyP')) { // switch 1 / 2 players, keeping where P1 stands
-    const p1 = players[0]; numPlayers = 3 - numPlayers; players = makePlayers();
+  const want = pressed.has('Digit1') ? 1 : pressed.has('Digit2') ? 2 : pressed.has('KeyP') ? 3 - numPlayers : numPlayers;
+  if (want !== numPlayers) { // switch 1 / 2 players, keeping where P1 stands
+    const p1 = players[0]; numPlayers = want; players = makePlayers();
     players[0].x = p1.x; players[0].y = p1.y;
   }
   for (const p of players) p.x = clamp(p.x, 0, W - p.w);
@@ -720,8 +798,9 @@ function updateHub() {
 
 // ---------------------------------------------------------------- main update
 function update() {
+  if (game.state === 'select') { updateSelect(); return; }
   if (pressed.has('KeyR')) reset();
-  if (pressed.has('Escape')) { startHub(); return; }
+  if (pressed.has('Escape')) { if (level.hub) startSelect(); else startHub(); return; }
   if (game.state === 'clear') { // short break, then on to the next level
     if (++game.clearT > 200 || pressed.has('Space') || pressed.has('Enter')) startHub();
     return;
@@ -973,7 +1052,7 @@ function drawHubFloor() {
   ctx.fillStyle = '#ddd'; ctx.font = '15px system-ui'; ctx.textAlign = 'center';
   ctx.fillText('Jump up to a doorway and stand in it to play', W / 2, GROUND_Y + 30);
   ctx.fillStyle = '#fff'; ctx.font = 'bold 15px system-ui';
-  ctx.fillText(numPlayers === 1 ? '1 PLAYER — press P for 2 players' : '2 PLAYERS — press P for 1 player', W / 2, GROUND_Y + 54);
+  ctx.fillText((numPlayers === 1 ? '1 PLAYER — press 2 for two players' : '2 PLAYERS — press 1 for one player') + '  ·  Esc: change characters', W / 2, GROUND_Y + 54);
 }
 function drawDoors() {
   for (const d of HUB.doors) {
@@ -1078,6 +1157,7 @@ function drawHUD() {
 
 function render() {
   ctx.imageSmoothingEnabled = false;
+  if (game.state === 'select') { drawSelect(); return; }
   ctx.save();
   if (cam.shake > 0.5) ctx.translate(rand(-cam.shake, cam.shake), rand(-cam.shake, cam.shake));
   drawBackground();
@@ -1111,7 +1191,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 const startAt = parseInt(new URLSearchParams(location.search).get('level'));
-if (startAt >= 1 && startAt <= LEVELS.length) startLevel(startAt - 1); else startHub();
+if (startAt >= 1 && startAt <= LEVELS.length) startLevel(startAt - 1); else startSelect();
 loadImages().then(() => requestAnimationFrame(frame)).catch(() => {
   ctx.fillStyle = '#fff'; ctx.font = '16px system-ui'; ctx.textAlign = 'center';
   ctx.fillText('Could not load assets/*.png — run "python3 -m http.server" in this folder and open localhost:8000', W / 2, H / 2);

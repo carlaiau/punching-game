@@ -86,6 +86,18 @@ const CHARS = {
     wrap: '#c8372d', fist: null, kind: 'hero1',
     shape: [[-5, 0], [5, 0], [6.5, 6], [8.5, 12], [7, 17.5], [-6, 17.5], [-7.5, 12], [-6, 5]],
   },
+  hero3: { // long brunette hair, teal top, blue leggings, white trainers
+    thigh: 11, shin: 11, torso: 16, upper: 9, fore: 9, armR: [3.2, 2.8], fistR: 3.4, legR: [4.0, 3.4],
+    skin: '#e6b08a', hair: '#5a321c', shirt: '#2a9c8c', pants: '#34488c', belt: '#1e2a52', shoe: '#f2f2f2',
+    wrap: null, fist: '#e6b08a', kind: 'hero3', longHair: true, sleeve: true,
+    shape: [[-5, 0], [5, 0], [6, 6], [7.5, 12], [6.5, 16.5], [-5.5, 16.5], [-6.5, 12], [-5.5, 5]],
+  },
+  hero4: { // long blonde hair, purple top, black leggings, pink trainers
+    thigh: 11, shin: 11, torso: 16, upper: 9, fore: 9, armR: [3.2, 2.8], fistR: 3.4, legR: [4.0, 3.4],
+    skin: '#f2c9a2', hair: '#f4d47c', shirt: '#8a4cd6', pants: '#26262e', belt: '#141418', shoe: '#ff6aa0',
+    wrap: '#ff6aa0', fist: null, kind: 'hero4', longHair: true, sleeve: true,
+    shape: [[-5, 0], [5, 0], [6, 6], [7.5, 12], [6.5, 16.5], [-5.5, 16.5], [-6.5, 12], [-5.5, 5]],
+  },
   hero2: { // red sleeveless top, charcoal cargo pants, blonde ponytail, dark gloves
     thigh: 11, shin: 11, torso: 16, upper: 9, fore: 9, armR: [3.3, 2.9], fistR: 3.5, legR: [4.1, 3.5],
     skin: '#c4875c', hair: '#ecc85a', shirt: '#d8433a', pants: '#3b3d4a', belt: '#1e1e24', shoe: '#e6e6ea',
@@ -183,7 +195,7 @@ function drawFrame(S, pose) {
     L.limb(sh, elbow, S.armR[0], (S.armR[0] + S.armR[1]) / 2, C(k)(S.skin));
     L.limb(elbow, hand, S.armR[1], S.armR[1] - 0.2, C(k)(S.skin));
     if (S.kind === 'zombie') L.limb(sh, lerp(sh, elbow, 0.5), S.armR[0] + 0.4, S.armR[0] + 0.2, C(k)(S.shirt));
-    if (S.kind === 'hero2') L.limb(sh, lerp(sh, elbow, 0.2), S.armR[0] + 0.5, S.armR[0] + 0.3, C(k)(S.shirt));
+    if (S.kind === 'hero2' || S.sleeve) L.limb(sh, lerp(sh, elbow, 0.2), S.armR[0] + 0.5, S.armR[0] + 0.3, C(k)(S.shirt));
     if (S.wrap) L.limb(lerp(elbow, hand, 0.6), lerp(elbow, hand, 0.85), S.armR[1] + 0.3, S.armR[1] + 0.3, C(k)(S.wrap));
     const fist = add(hand, dir(a + e, 1.5));
     if (S.kind === 'shark') { L.limb(hand, add(hand, dir(a + e + 25, 4)), 2, 0.6, C(k)(S.skin)); return; } // flipper tip
@@ -203,6 +215,12 @@ function drawFrame(S, pose) {
   const body = new Layer();
   const k1 = C(1);
   if (S.kind === 'hero2') body.limb(add(headC, [-5, -2]), add(headC, [-11, 5]), 2.8, 1.6, k1(S.hair)); // ponytail
+  if (S.longHair) { // long hair hanging down the back, behind the body
+    const hp = (f, s) => [headC[0] + hfw[0] * f + hup[0] * s, headC[1] + hfw[1] * f + hup[1] * s];
+    body.limb(hp(-2, 3), add(hp(-4, -3), [-1, 9]), 6, 4.2, k1(S.hair));
+    body.limb(hp(-4, 1), add(hp(-5, -4), [-2, 12]), 4.6, 2.6, k1(S.hair));
+    body.disc(...add(hp(-5, -4), [-1.5, 13]), 2.4, k1(S.hair));
+  }
   if (S.kind === 'skeleton') { // spine, ribcage, pelvis
     const bone = k1(S.skin);
     body.limb(pt(-1, -1), neck, 1.5, 1.4, bone);
@@ -255,6 +273,15 @@ function drawHead(L, S, c, fw, up, P) {
     L.disc(...at(3, 3.4), 2, hair);
     for (let f = -6; f <= 1; f++) dot(at(f, 3.2), rgb('#d8433a')); // headband
     dot(at(3.2, 0.2), 0x1a1418); dot(at(3.2, -0.8), 0x1a1418);
+  } else if (S.longHair) {
+    L.disc(...at(-0.8, 1.2), 6.4, hair);
+    L.disc(...at(1.2, -1), 5.2, skin);
+    L.disc(...at(2.4, -3), 3.6, skin);
+    L.disc(...at(1, 3.4), 3.6, hair);                 // fringe swept across
+    L.disc(...at(3.4, 3), 2.2, hair);
+    L.limb(at(-1, 0), at(0, -5), 2.6, 2, hair);       // lock of hair framing the face
+    dot(at(3.2, 0.2), 0x1a1418); dot(at(3.2, -0.8), 0x1a1418);
+    dot(at(3.6, -3.4), 0xc8505a);                     // smile
   } else if (S.kind === 'shark') {
     const belly = rgb(S.belly), gum = 0x8a1a28, tooth = 0xffffff;
     const open = 1.2 + P.open * 1.6;                                       // jaw gap
