@@ -235,5 +235,129 @@ window.SPRITE_META = {
         "loop": true
       }
     }
+  },
+  "skeleton": {
+    "frameW": 64,
+    "frameH": 64,
+    "anchorX": 30,
+    "anchorY": 62,
+    "anims": {
+      "idle": {
+        "row": 0,
+        "frames": 4,
+        "fps": 5,
+        "loop": true
+      },
+      "run": {
+        "row": 1,
+        "frames": 6,
+        "fps": 14,
+        "loop": true
+      },
+      "jump": {
+        "row": 2,
+        "frames": 2,
+        "fps": 8,
+        "loop": false
+      },
+      "fall": {
+        "row": 3,
+        "frames": 1,
+        "fps": 8,
+        "loop": true
+      },
+      "attack": {
+        "row": 4,
+        "frames": 4,
+        "fps": 14,
+        "loop": false
+      },
+      "hurt": {
+        "row": 5,
+        "frames": 2,
+        "fps": 10,
+        "loop": false
+      },
+      "die": {
+        "row": 6,
+        "frames": 5,
+        "fps": 9,
+        "loop": false
+      },
+      "rise": {
+        "row": 7,
+        "frames": 4,
+        "fps": 10,
+        "loop": true
+      },
+      "burst": {
+        "row": 8,
+        "frames": 4,
+        "fps": 12,
+        "loop": true
+      }
+    }
+  },
+  "skeleton2": {
+    "frameW": 64,
+    "frameH": 64,
+    "anchorX": 30,
+    "anchorY": 62,
+    "anims": {
+      "idle": {
+        "row": 0,
+        "frames": 4,
+        "fps": 5,
+        "loop": true
+      },
+      "run": {
+        "row": 1,
+        "frames": 6,
+        "fps": 14,
+        "loop": true
+      },
+      "jump": {
+        "row": 2,
+        "frames": 2,
+        "fps": 8,
+        "loop": false
+      },
+      "fall": {
+        "row": 3,
+        "frames": 1,
+        "fps": 8,
+        "loop": true
+      },
+      "attack": {
+        "row": 4,
+        "frames": 4,
+        "fps": 14,
+        "loop": false
+      },
+      "hurt": {
+        "row": 5,
+        "frames": 2,
+        "fps": 10,
+        "loop": false
+      },
+      "die": {
+        "row": 6,
+        "frames": 5,
+        "fps": 9,
+        "loop": false
+      },
+      "rise": {
+        "row": 7,
+        "frames": 4,
+        "fps": 10,
+        "loop": true
+      },
+      "burst": {
+        "row": 8,
+        "frames": 4,
+        "fps": 12,
+        "loop": true
+      }
+    }
   }
 };

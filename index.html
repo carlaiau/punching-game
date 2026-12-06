@@ -24,12 +24,13 @@
 <canvas id="game" width="960" height="540"></canvas>
 <div class="help">
   <b style="color:#8ab4ff">P1</b> A / D move · W jump · S punch &nbsp;|&nbsp;
-  <b style="color:#ff8a7a">P2</b> ← / → move · ↑ jump · ↓ punch &nbsp;|&nbsp; R restart · M mute · F fullscreen<br>
-  Stand next to a downed partner to revive them. Both of you must reach the EXIT.
+  <b style="color:#ff8a7a">P2</b> ← / → move · ↑ jump · ↓ punch &nbsp;|&nbsp; R restart · Esc menu · M mute · F fullscreen<br>
+  1 player: either key set works. 2 players: stand next to a downed partner to revive them.
 </div>
 <script src="assets/sprites-meta.js"></script>
 <script src="assets/audio/audio-manifest.js"></script>
 <script src="audio.js"></script>
+<script src="supermarket.js"></script>
 <script>
 'use strict';
 const canvas = document.getElementById('game');
@@ -56,39 +57,57 @@ const DIFF = {
   riverSense: [0.3, 0.9], // chance a zombie knows to jump slime rivers
 };
 const lerp = (a, b, t) => a + (b - a) * t;
-const diff = key => lerp(DIFF[key][0], DIFF[key][1], progress());
+const diff = key => lerp(DIFF[key][0], DIFF[key][1], lerp(level.diffRange[0], level.diffRange[1], progress()));
 function progress() { return players ? clamp(Math.max(...players.map(p => p.x)) / EXIT_X, 0, 1) : 0; }
 const REVIVE_TICKS = 120;
 
-// ---------------------------------------------------------------- level
+// ---------------------------------------------------------------- levels
 const GROUND_Y = 470;
-const LEVEL_W = 5200;
-const EXIT_X = LEVEL_W - 170;
-// Solid brick walls / crates: full collision, zombies can burst out of tall ones.
-const solids = [
-  { x: 700,  y: 340, w: 70,  h: 130 },
-  { x: 1300, y: 400, w: 90,  h: 70, crate: true },
-  { x: 1760, y: 330, w: 80,  h: 140 },
-  { x: 2400, y: 390, w: 120, h: 80, crate: true },
-  { x: 2900, y: 330, w: 80,  h: 140 },
-  { x: 3500, y: 345, w: 70,  h: 125 },
-  { x: 4100, y: 330, w: 90,  h: 140 },
-  { x: 4600, y: 400, w: 100, h: 70, crate: true },
-];
-// One-way platforms: you jump up through them and land on top.
-const platforms = [
-  [300, 350, 200], [560, 250, 160], [880, 340, 220], [1100, 230, 180], [1460, 330, 200],
-  [1950, 350, 240], [2120, 240, 160], [2600, 330, 200], [3060, 340, 220], [3260, 230, 180],
-  [3700, 340, 240], [3870, 220, 160], [4300, 330, 200], [4780, 340, 200],
-].map(([x, y, w]) => ({ x, y, w, h: 14 }));
-// Slime rivers: gaps in the ground you have to jump. They get wider further in.
-// (A standing jump covers ~190 px.)
-const rivers = [[1040, 80], [1600, 90], [2200, 100], [2700, 110], [3250, 115], [3860, 125], [4400, 130], [4880, 135]]
-  .map(([x, w]) => ({ x, w }));
+const GRAVEYARD = {
+  name: 'Graveyard', theme: 'graveyard', width: 5200,
+  enemies: ['zombie', 'zombie2'], enemyName: 'Zombies',
+  spawnModes: { wall: 0.45, ground: 0.55 },
+  diffRange: [0, 0.75],
+  dirt: ['#5b4636', '#3e2f24'],
+  // Solid brick walls / crates: full collision, zombies can burst out of tall ones.
+  solids: [
+    { x: 700,  y: 340, w: 70,  h: 130 },
+    { x: 1300, y: 400, w: 90,  h: 70, crate: true },
+    { x: 1760, y: 330, w: 80,  h: 140 },
+    { x: 2400, y: 390, w: 120, h: 80, crate: true },
+    { x: 2900, y: 330, w: 80,  h: 140 },
+    { x: 3500, y: 345, w: 70,  h: 125 },
+    { x: 4100, y: 330, w: 90,  h: 140 },
+    { x: 4600, y: 400, w: 100, h: 70, crate: true },
+  ],
+  // One-way platforms: you jump up through them and land on top.
+  platforms: [
+    [300, 350, 200], [560, 250, 160], [880, 340, 220], [1100, 230, 180], [1460, 330, 200],
+    [1950, 350, 240], [2120, 240, 160], [2600, 330, 200], [3060, 340, 220], [3260, 230, 180],
+    [3700, 340, 240], [3870, 220, 160], [4300, 330, 200], [4780, 340, 200],
+  ].map(([x, y, w]) => ({ x, y, w, h: 14 })),
+  // Slime rivers: gaps in the ground you have to jump. They get wider further in. (A jump covers ~190 px.)
+  rivers: [[1040, 80], [1600, 90], [2200, 100], [2700, 110], [3250, 115], [3860, 125], [4400, 130], [4880, 135]]
+    .map(([x, w]) => ({ x, w })),
+};
+const LEVELS = [GRAVEYARD, SUPERMARKET];
+
+// The current level's geometry (set by loadLevel)
+let level, LEVEL_W, EXIT_X, solids, platforms, rivers, tombstones;
+function loadLevel(i) {
+  level = LEVELS[i];
+  LEVEL_W = level.width; EXIT_X = LEVEL_W - 170;
+  solids = level.solids;
+  for (const s of solids) if (s.y == null) s.y = GROUND_Y - s.h;
+  platforms = level.platforms;
+  rivers = level.rivers || [];
+  trolleys = (level.trolleys || []).map(makeTrolley);
+  tombstones = level.theme !== 'graveyard' ? [] :
+    Array.from({ length: 40 }, (_, i) => ({ x: 150 + i * 127 + ((i * 97) % 60), h: 22 + (i * 37) % 18, w: 18 + (i * 13) % 10 }))
+      .filter(t => !rivers.some(r => t.x + t.w > r.x - 10 && t.x < r.x + r.w + 10));
+}
 const riverUnder = e => rivers.find(r => e.x >= r.x - 2 && e.x + e.w <= r.x + r.w + 2); // fully over the gap
 const riverAtX = x => rivers.find(r => x > r.x && x < r.x + r.w);
-const tombstones = Array.from({ length: 40 }, (_, i) => ({ x: 150 + i * 127 + ((i * 97) % 60), h: 22 + (i * 37) % 18, w: 18 + (i * 13) % 10 }))
-  .filter(t => !rivers.some(r => t.x + t.w > r.x - 10 && t.x < r.x + r.w + 10));
 
 // ---------------------------------------------------------------- assets
 const IMG = {};
@@ -126,7 +145,7 @@ const stars = Array.from({ length: 70 }, (_, i) => ({ x: (i * 137) % W, y: (i * 
 
 // ---------------------------------------------------------------- input
 const keys = new Set(), pressed = new Set();
-const GAME_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyR'];
+const GAME_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyR', 'Digit1', 'Digit2', 'Space', 'Enter', 'KeyP'];
 addEventListener('keydown', e => {
   Sound.start(); // audio may only start after a user gesture
   if (e.code === 'KeyM' && !e.repeat) Sound.toggleMute();
@@ -185,23 +204,35 @@ function animFrame(sheet, name, t) {
 
 // ---------------------------------------------------------------- state
 let players, zombies, particles, cam, game;
+let numPlayers = 2; // chosen on the menu with P
 
 function makePlayer(i) {
   return {
     i, sheet: i === 0 ? 'hero1' : 'hero2', name: `P${i + 1}`, color: i === 0 ? '#8ab4ff' : '#ff8a7a',
-    controls: i === 0 ? { left: 'KeyA', right: 'KeyD', jump: 'KeyW', punch: 'KeyS' }
-                      : { left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', punch: 'ArrowDown' },
+    controls: numPlayers === 1 // solo: both key sets drive the one hero
+      ? { left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], jump: ['KeyW', 'ArrowUp'], punch: ['KeyS', 'ArrowDown'] }
+      : i === 0 ? { left: ['KeyA'], right: ['KeyD'], jump: ['KeyW'], punch: ['KeyS'] }
+                : { left: ['ArrowLeft'], right: ['ArrowRight'], jump: ['ArrowUp'], punch: ['ArrowDown'] },
     x: 110 + i * 90, y: GROUND_Y - 90, w: 30, h: 90, vx: 0, vy: 0, onGround: true, facing: 1,
     hp: P_HP, down: false, hurtT: 0, invulnT: 0, punchT: 0, punchCD: 0, combo: 0, hitSet: new Set(),
     reviveT: 0, anim: 'idle', animT: 0,
   };
 }
 
-function reset() {
-  players = [makePlayer(0), makePlayer(1)];
+// Start (or restart) a level. Kills and time carry over between levels.
+function startLevel(i, keep) {
+  loadLevel(i);
+  players = numPlayers === 1 ? [makePlayer(0)] : [makePlayer(0), makePlayer(1)];
   zombies = []; particles = [];
   cam = { x: 0, shake: 0 };
-  game = { t: 0, kills: 0, state: 'play', spawnT: 240, banner: 180 };
+  game = { t: keep ? keep.t : 0, kills: keep ? keep.kills : 0, state: 'play', spawnT: 240, banner: 200, level: i, clearT: 0 };
+}
+function reset() { startLevel(game && game.state !== 'won' ? game.level : 0); }
+// Level select screen (also reachable with ?level=2 in the URL)
+function showMenu() {
+  loadLevel(0); players = [makePlayer(0), makePlayer(1)]; zombies = []; particles = [];
+  cam = { x: 0, shake: 0 };
+  game = { t: 0, kills: 0, state: 'menu', spawnT: 0, banner: 0, level: 0, clearT: 0 };
 }
 
 // ---------------------------------------------------------------- particles
@@ -234,13 +265,13 @@ function updatePlayer(p) {
 
   if (!stunned) {
     let dir = 0;
-    if (keys.has(c.left)) dir -= 1;
-    if (keys.has(c.right)) dir += 1;
+    if (c.left.some(k => keys.has(k))) dir -= 1;
+    if (c.right.some(k => keys.has(k))) dir += 1;
     const speed = p.punchT > 0 && p.onGround ? P_SPEED * 0.35 : P_SPEED;
     p.vx = approach(p.vx, dir * speed, 1.2);
     if (dir && p.punchT === 0) p.facing = dir;
-    if (pressed.has(c.jump) && p.onGround) { p.vy = P_JUMP; burst(cx(p), feet(p), 5, '#6b5a48', 2, 0.2, 3, 14); }
-    if (pressed.has(c.punch) && p.punchCD === 0) {
+    if (c.jump.some(k => pressed.has(k)) && p.onGround) { p.vy = P_JUMP; burst(cx(p), feet(p), 5, '#6b5a48', 2, 0.2, 3, 14); }
+    if (c.punch.some(k => pressed.has(k)) && p.punchCD === 0) {
       p.punchT = PUNCH_TIME; p.punchCD = PUNCH_CD; p.hitSet.clear(); p.combo ^= 1;
       Sound.whoosh(panOf(cx(p)));
     }
@@ -256,6 +287,7 @@ function updatePlayer(p) {
         p.hitSet.add(z);
         hurtZombie(z, p.facing, fist);
       }
+      for (const tr of trolleys) if (!p.hitSet.has(tr) && overlap(fist, tr)) { p.hitSet.add(tr); punchTrolley(tr, p.facing); }
     }
   }
 
@@ -297,7 +329,7 @@ function updateRevives() {
 // ---------------------------------------------------------------- zombies
 function makeZombie(x, footY, mode, dir, face) {
   const z = {
-    sheet: Math.random() < 0.5 ? 'zombie' : 'zombie2',
+    sheet: level.enemies[Math.floor(Math.random() * level.enemies.length)],
     x, y: footY - 84, w: 30, h: 84, vx: 0, vy: 0, onGround: true, facing: dir,
     hp: diff('hp'), warn: Math.round(diff('warning')), state: 'telegraph', t: 0, mode, face, surfaceY: footY,
     speed: diff('speed') + rand(0, 0.4), smart: Math.random() < diff('riverSense'), jump: rand(-13.5, -15), attackCD: 40, jumpCD: 20,
@@ -321,8 +353,18 @@ function trySpawn() {
   const maxAlive = Math.round(diff('maxAlive'));
   if (alive >= maxAlive) return;
   const farFromPlayers = x => players.every(p => Math.abs(cx(p) - x) > 150);
+  const modes = level.spawnModes;
+  let roll = Math.random();
+  const mode = Object.keys(modes).find(m => (roll -= modes[m]) < 0) || 'ground';
 
-  if (Math.random() < 0.45) {
+  if (mode === 'roof') { // drop from the ceiling somewhere in view
+    for (let tries = 0; tries < 8; tries++) {
+      const x = rand(cam.x + 60, cam.x + W - 90);
+      if (players.every(p => Math.abs(cx(p) - x - 15) > 110)) { makeZombie(x, CEIL_Y + 84, 'roof', Math.sign(cx(players[0]) - x) || 1); return; }
+    }
+    return;
+  }
+  if (mode === 'wall') {
     const faces = wallFaces().filter(f => f.x > cam.x - 40 && f.x < cam.x + W + 40);
     const f = faces[Math.floor(Math.random() * faces.length)];
     if (f && farFromPlayers(f.x)) {
@@ -354,11 +396,11 @@ function hurtZombie(z, dir, fist) {
   cam.shake = Math.max(cam.shake, 3);
   Sound.hit(panOf(cx(z)));
   burst(fist.x + fist.w / 2, fist.y + 10, 6, '#fff3b0', 4, 0, 3, 10);
-  burst(cx(z), z.y + 25, 6, '#7fbf4f', 3, 0.35, 4, 26);
+  burst(cx(z), z.y + 25, 6, z.sheet.startsWith('skeleton') ? '#ece6d2' : '#7fbf4f', 3, 0.35, 4, 26);
   if (z.hp <= 0) {
     z.state = 'dead'; z.t = 0; z.hittable = false; z.vx = dir * 5; z.vy = -6;
     game.kills++;
-    Sound.zombieDie(panOf(cx(z)));
+    Sound.zombieDie(panOf(cx(z)), z.sheet);
   } else { z.state = 'hurt'; z.t = 0; }
 }
 
@@ -382,13 +424,19 @@ function updateZombie(z) {
   switch (z.state) {
     case 'telegraph': { // ground cracks / wall shakes before it breaks through
       if (z.t % 6 === 0) {
-        if (z.mode === 'ground') burst(cx(z) + rand(-12, 12), z.surfaceY, 2, '#5b4636', 2.5, 0.25, 3, 18);
+        if (z.mode === 'ground') burst(cx(z) + rand(-12, 12), z.surfaceY, 2, level.dirt[0], 2.5, 0.25, 3, 18);
+        else if (z.mode === 'roof') burst(cx(z) + rand(-18, 18), CEIL_Y, 1, '#c8ccd0', 1, 0.15, 3, 50);
         else burst(z.face.x, rand(z.face.s.y + 10, GROUND_Y - 10), 2, '#8d4b40', 2.5, 0.3, 3, 18);
       }
       if (z.t >= z.warn) {
+        Sound.zombieSpawn(panOf(cx(z)), z.mode, z.sheet);
+        if (z.mode === 'roof') { // tile falls out, skeleton drops down
+          z.state = 'drop'; z.t = 0; z.hittable = true; z.y = CEIL_Y - 20; z.vy = 2; z.onGround = false;
+          burst(cx(z), CEIL_Y, 14, '#c8ccd0', 4, 0.35, 5, 40);
+          return;
+        }
         z.state = z.mode === 'ground' ? 'rise' : 'burst'; z.t = 0;
-        Sound.zombieSpawn(panOf(cx(z)), z.mode === 'wall');
-        if (z.mode === 'ground') burst(cx(z), z.surfaceY, 18, '#5b4636', 5, 0.35, 5, 34);
+        if (z.mode === 'ground') burst(cx(z), z.surfaceY, 18, level.dirt[0], 5, 0.35, 5, 34);
         else { burst(z.face.x, GROUND_Y - 50, 22, '#8d4b40', 6, 0.4, 5, 40); cam.shake = 4; }
       }
       return;
@@ -397,8 +445,17 @@ function updateZombie(z) {
     case 'burst': {
       setAnim(z, z.state);
       if (z.t % 5 === 0) burst(z.mode === 'ground' ? cx(z) : z.face.x, z.mode === 'ground' ? z.surfaceY : GROUND_Y - rand(10, 80),
-        2, z.mode === 'ground' ? '#5b4636' : '#7a3e35', 3, 0.3, 4, 20);
+        2, z.mode === 'ground' ? level.dirt[1] : '#7a3e35', 3, 0.3, 4, 20);
       if (z.t >= (z.state === 'rise' ? 45 : 30)) { z.state = 'active'; z.t = 0; z.hittable = true; z.jumpCD = 10; }
+      return;
+    }
+    case 'drop': { // falling from the ceiling
+      z.vx *= 0.9; moveBody(z); setAnim(z, 'fall');
+      if (z.onGround) {
+        z.state = 'active'; z.t = 0; z.jumpCD = 20; z.attackCD = 40;
+        burst(cx(z), feet(z), 10, level.dirt[0], 4, 0.3, 4, 24); cam.shake = Math.max(cam.shake, 3);
+        Sound.land(panOf(cx(z)));
+      }
       return;
     }
     case 'hurt': {
@@ -473,7 +530,18 @@ function separateZombies() {
 
 // ---------------------------------------------------------------- main update
 function update() {
+  if (game.state === 'menu') {
+    if (pressed.has('KeyP')) { numPlayers = 3 - numPlayers; players = numPlayers === 1 ? [makePlayer(0)] : [makePlayer(0), makePlayer(1)]; }
+    if (pressed.has('Digit1')) startLevel(0);
+    if (pressed.has('Digit2')) startLevel(1);
+    return;
+  }
   if (pressed.has('KeyR')) reset();
+  if (pressed.has('Escape')) { showMenu(); return; }
+  if (game.state === 'clear') { // short break, then on to the next level
+    if (++game.clearT > 200 || pressed.has('Space') || pressed.has('Enter')) startLevel(game.level + 1, game);
+    return;
+  }
   if (game.state !== 'play') return;
   game.t++;
   if (game.banner > 0) game.banner--;
@@ -494,6 +562,7 @@ function update() {
   }
   zombies.forEach(updateZombie);
   separateZombies();
+  updateTrolleys();
   zombies = zombies.filter(z => !(z.state === 'dead' && z.t > 150) && z.state !== 'slimed');
   // zombies that wander far behind are recycled
   zombies = zombies.filter(z => z.x > cam.x - 600 || !z.hittable);
@@ -501,7 +570,7 @@ function update() {
   if (cam.shake > 0) cam.shake *= 0.85;
 
   if (players.every(p => p.down)) game.state = 'lost';
-  else if (players.every(p => !p.down && p.x > EXIT_X)) game.state = 'won';
+  else if (players.every(p => !p.down && p.x > EXIT_X)) game.state = game.level < LEVELS.length - 1 ? 'clear' : 'won';
 }
 
 // ---------------------------------------------------------------- drawing
@@ -517,6 +586,7 @@ function drawSprite(sheet, anim, frame, footX, footY, facing, alpha = 1) {
 }
 
 function drawBackground() {
+  if (level.theme === 'supermarket') { drawSupermarketBackground(); return; }
   const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
   sky.addColorStop(0, '#120d22'); sky.addColorStop(0.6, '#3a2244'); sky.addColorStop(1, '#7a3b3a');
   ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
@@ -538,6 +608,7 @@ function drawLevel() {
     ctx.fillStyle = '#5f5e6e'; ctx.fillRect(x + 2, GROUND_Y - t.h, 3, t.h);
     ctx.fillStyle = '#33323e'; ctx.fillRect(x + t.w / 2 - 4, GROUND_Y - t.h + 4, 8, 2); ctx.fillRect(x + t.w / 2 - 1, GROUND_Y - t.h, 2, 10);
   }
+  if (level.theme === 'supermarket') drawSupermarketDecor();
   // exit door
   const ex = EXIT_X + ox;
   ctx.fillStyle = '#1c2a22'; ctx.fillRect(ex, GROUND_Y - 130, 90, 130);
@@ -547,12 +618,14 @@ function drawLevel() {
   ctx.fillStyle = '#fff'; ctx.font = 'bold 16px system-ui'; ctx.textAlign = 'center'; ctx.fillText('EXIT', ex + 45, GROUND_Y - 143);
 
   // ground
+  if (level.theme === 'supermarket') drawSupermarketFloor(); else {
   ctx.fillStyle = '#2e2420'; ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
   ctx.fillStyle = '#3f5a2c'; ctx.fillRect(0, GROUND_Y, W, 6);
   ctx.fillStyle = '#4f6f36';
   for (let x = -((cam.x) % 24); x < W; x += 24) ctx.fillRect(x, GROUND_Y - 2, 6, 3);
   ctx.fillStyle = '#251c19';
   for (let x = -((cam.x) % 70); x < W; x += 70) { ctx.fillRect(x + 10, GROUND_Y + 22, 14, 6); ctx.fillRect(x + 44, GROUND_Y + 44, 10, 5); }
+  }
   for (const r of rivers) { // pit walls
     const x = r.x + ox; if (x > W || x + r.w < 0) continue;
     ctx.fillStyle = '#0f1a0c'; ctx.fillRect(x, GROUND_Y - 2, r.w, H - GROUND_Y + 2);
@@ -560,8 +633,10 @@ function drawLevel() {
   }
 
   // platforms
+  if (level.theme === 'supermarket') drawLightCones();
   for (const p of platforms) {
     const x = p.x + ox; if (x > W || x + p.w < 0) continue;
+    if (p.light) { drawLight(p, x); continue; }
     ctx.fillStyle = '#6b4a2e'; ctx.fillRect(x, p.y, p.w, p.h);
     ctx.fillStyle = '#8a6440'; ctx.fillRect(x, p.y, p.w, 3);
     ctx.fillStyle = '#3e2a1a'; for (let px = x + 30; px < x + p.w; px += 30) ctx.fillRect(px, p.y + 3, 2, p.h - 3);
@@ -570,6 +645,7 @@ function drawLevel() {
   // solids
   for (const s of solids) {
     const x = s.x + ox; if (x > W || x + s.w < 0) continue;
+    if (s.type) { drawSupermarketSolid(s, x); continue; }
     if (s.crate) {
       ctx.fillStyle = '#7a5532'; ctx.fillRect(x, s.y, s.w, s.h);
       ctx.strokeStyle = '#3e2a1a'; ctx.lineWidth = 3; ctx.strokeRect(x + 2, s.y + 2, s.w - 4, s.h - 4);
@@ -600,7 +676,7 @@ function drawCracks(z) {
 }
 
 function drawZombie(z) {
-  if (z.state === 'telegraph') { drawCracks(z); return; }
+  if (z.state === 'telegraph') { if (z.mode === 'roof') drawCeilingHole(z); else drawCracks(z); return; }
   const fx = cx(z), fy = feet(z);
   const frame = animFrame(z.sheet, z.anim, z.animT);
   if (z.state === 'rise') { // climb up out of the surface, clipped at the surface line
@@ -693,16 +769,43 @@ function drawHUD() {
   ctx.fillStyle = '#6eff96'; ctx.fillRect(tx + tw - 4, 16, 4, 18);
   for (const p of players) { ctx.fillStyle = p.color; ctx.fillRect(tx + tw * clamp(cx(p) / EXIT_X, 0, 1) - 3, 18, 6, 14); }
   ctx.fillStyle = '#ddd'; ctx.font = '12px system-ui'; ctx.textAlign = 'center';
-  ctx.fillText(`Zombies punched out: ${game.kills}   ·   ${Math.floor(game.t / 60)}s`, W / 2, 50);
+  ctx.fillText(`Level ${game.level + 1}: ${level.name}   ·   punched out: ${game.kills}   ·   ${Math.floor(game.t / 60)}s`, W / 2, 50);
 
   ctx.fillStyle = '#ddd'; ctx.font = '11px system-ui'; ctx.textAlign = 'right';
-  ctx.fillText((Sound.muted ? 'sound off (M)' : 'M: mute') + '  ·  F: fullscreen', W - 20, H - 12);
+  ctx.fillText((Sound.muted ? 'sound off (M)' : 'M: mute') + '  ·  F: fullscreen  ·  Esc: menu', W - 20, H - 12);
   ctx.textAlign = 'center';
   if (game.banner > 0) {
     ctx.globalAlpha = Math.min(1, game.banner / 40);
     ctx.fillStyle = '#fff'; ctx.font = 'bold 30px system-ui';
-    ctx.fillText('Reach the EXIT together →', W / 2, 140);
+    ctx.fillText(`Level ${game.level + 1}: ${level.name}`, W / 2, 128);
+    ctx.font = 'bold 20px system-ui';
+    ctx.fillText((level.theme === 'supermarket' ? 'Punch the trolleys into the skeletons! ' : '') + (numPlayers === 1 ? 'Reach the EXIT →' : 'Reach the EXIT together →'), W / 2, 160);
     ctx.globalAlpha = 1;
+  }
+  if (game.state === 'menu') {
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 56px system-ui'; ctx.fillText('PUNCHING GAME', W / 2, 150);
+    ctx.font = '18px system-ui'; ctx.fillStyle = '#ccc'; ctx.fillText('Choose a level', W / 2, 200);
+    LEVELS.forEach((lv, i) => {
+      const x = W / 2 + (i - 0.5) * 300;
+      ctx.fillStyle = '#ffffff14'; ctx.fillRect(x - 130, 230, 260, 150);
+      ctx.strokeStyle = '#fff6'; ctx.lineWidth = 2; ctx.strokeRect(x - 130, 230, 260, 150);
+      ctx.fillStyle = '#ffe14a'; ctx.font = 'bold 44px system-ui'; ctx.fillText(String(i + 1), x, 290);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 22px system-ui'; ctx.fillText(lv.name, x, 330);
+      ctx.fillStyle = '#bbb'; ctx.font = '15px system-ui'; ctx.fillText(`vs ${lv.enemyName}`, x, 356);
+    });
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px system-ui';
+    ctx.fillText(numPlayers === 1 ? '1 PLAYER  (press P for 2 players)' : '2 PLAYERS  (press P for 1 player)', W / 2, 425);
+    ctx.fillStyle = '#ccc'; ctx.font = '16px system-ui'; ctx.fillText('Press 1 or 2 to start', W / 2, 460);
+    return;
+  }
+  if (game.state === 'clear') {
+    ctx.fillStyle = '#000b'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#6eff96'; ctx.font = 'bold 48px system-ui';
+    ctx.fillText(`Level ${game.level + 1} complete!`, W / 2, H / 2 - 20);
+    ctx.fillStyle = '#ccc'; ctx.font = '20px system-ui';
+    ctx.fillText(`Next: ${LEVELS[game.level + 1].name} — press Space to go now`, W / 2, H / 2 + 24);
+    return;
   }
   if (game.state !== 'play') {
     ctx.fillStyle = '#000b'; ctx.fillRect(0, 0, W, H);
@@ -710,7 +813,7 @@ function drawHUD() {
     ctx.font = 'bold 54px system-ui';
     ctx.fillText(game.state === 'won' ? 'You made it out!' : 'Overrun…', W / 2, H / 2 - 10);
     ctx.fillStyle = '#ccc'; ctx.font = '18px system-ui';
-    ctx.fillText(`${game.kills} zombies punched out in ${Math.floor(game.t / 60)}s — press R to play again`, W / 2, H / 2 + 34);
+    ctx.fillText(`${game.kills} monsters punched out in ${Math.floor(game.t / 60)}s — press R to play again`, W / 2, H / 2 + 34);
   }
 }
 
@@ -720,6 +823,7 @@ function render() {
   if (cam.shake > 0.5) ctx.translate(rand(-cam.shake, cam.shake), rand(-cam.shake, cam.shake));
   drawBackground();
   drawLevel();
+  drawTrolleys();
   zombies.filter(z => z.state === 'dead').forEach(drawZombie);
   zombies.filter(z => z.state !== 'dead').forEach(drawZombie);
   players.filter(p => p.down).forEach(drawPlayer);
@@ -739,7 +843,8 @@ function frame(now) {
   render();
   requestAnimationFrame(frame);
 }
-reset();
+const startAt = parseInt(new URLSearchParams(location.search).get('level'));
+if (startAt >= 1 && startAt <= LEVELS.length) startLevel(startAt - 1); else showMenu();
 loadImages().then(() => requestAnimationFrame(frame)).catch(() => {
   ctx.fillStyle = '#fff'; ctx.font = '16px system-ui'; ctx.textAlign = 'center';
   ctx.fillText('Could not load assets/*.png — run "python3 -m http.server" in this folder and open localhost:8000', W / 2, H / 2);

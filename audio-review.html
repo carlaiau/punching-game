@@ -30,6 +30,10 @@
 <p>One is picked at random each time a zombie breaks through the ground or a wall (pitch varied ±10%). A dying zombie reuses one at lower pitch.</p>
 <table><tbody id="zombie"></tbody></table>
 
+<h2>Skeleton sounds (level 2)</h2>
+<p>Played when a skeleton drops from the ceiling or rises from the floor; a lower-pitched one when it falls apart.</p>
+<table><tbody id="skeleton"></tbody></table>
+
 <h2>Punch hits</h2>
 <p>One is picked at random each time a punch lands, and when a player gets hit.</p>
 <table><tbody id="punch"></tbody></table>
@@ -39,6 +43,7 @@
 // Where each clip came from in its source video (seconds).
 const SOURCES = {
   zombie: { video: 'ZOMBIE sound effects pack', at: [null, null, [10.72, 12.92], [26.06, 28.26], [31.42, 33.62], [44.58, 46.78], [55.00, 57.20], [66.02, 68.22]] },
+  skeleton: { video: 'Skeleton Bones Rattling', at: [[1.3, 2.5], [2.7, 3.9], [4.1, 5.3], [5.5, 6.7], [6.9, 8.1], [8.4, 9.6]] },
   punch:  { video: 'punch sound effects', at: [[0.765, 1.065], [1.885, 2.185], [4.295, 4.595], [6.185, 6.485], [8.485, 8.785], [13.005, 13.305], [15.905, 16.205], [16.995, 17.295]] },
 };
 const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
@@ -49,7 +54,7 @@ function row(tbody, url, label, src) {
   document.getElementById(tbody).append(tr);
 }
 if (M.soundtrack) row('music', M.soundtrack, M.soundtrack.split('/').pop(), 'source 25:00 – 31:35.65');
-for (const kind of ['zombie', 'punch']) M[kind].forEach(url => {
+for (const kind of ['zombie', 'skeleton', 'punch']) (M[kind] || []).forEach(url => {
   const at = SOURCES[kind].at[parseInt(url.match(/-(\d+)\./)[1]) - 1]; // by clip number
   row(kind, url, url.split('/').pop(), at ? `${SOURCES[kind].video} · ${fmt(at[0])} – ${fmt(at[1])}` : '');
 });

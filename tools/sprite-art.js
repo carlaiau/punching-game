@@ -104,6 +104,16 @@ const CHARS = {
     eye: '#ffd02f', kind: 'zombie', seed: 21,
     shape: [[-5.5, 0], [5.5, 0], [6.5, 6], [7.5, 12], [6.5, 16.5], [-6, 16.5], [-7, 11], [-6, 5]],
   },
+  skeleton: { // clean white bones, cyan eye glow
+    thigh: 10.5, shin: 10.5, torso: 16, upper: 9, fore: 9.5, armR: [1.7, 1.5], fistR: 1.9, legR: [2.0, 1.7],
+    skin: '#ece6d2', hair: '#ece6d2', shirt: '#ece6d2', pants: '#ece6d2', belt: '#ece6d2', shoe: '#ece6d2',
+    eye: '#5ff4ff', kind: 'skeleton', seed: 3, shape: [],
+  },
+  skeleton2: { // old yellowed bones, red eye glow
+    thigh: 10.5, shin: 10.5, torso: 16, upper: 9, fore: 9.5, armR: [1.9, 1.6], fistR: 2.0, legR: [2.2, 1.8],
+    skin: '#d6c89c', hair: '#d6c89c', shirt: '#d6c89c', pants: '#d6c89c', belt: '#d6c89c', shoe: '#d6c89c',
+    eye: '#ff5a3a', kind: 'skeleton', seed: 11, shape: [],
+  },
 };
 
 const DEFAULT_POSE = { torso: 0, head: 0, hipX: 0, bob: 0, air: null, hipAbs: null,
@@ -132,6 +142,13 @@ function drawFrame(S, pose) {
 
   const drawLeg = (L, leg, joint, k) => {
     const knee = add(joint, leg.knee), foot = add(joint, leg.foot);
+    if (S.kind === 'skeleton') {
+      const bone = C(k)(S.skin);
+      L.limb(joint, knee, S.legR[0], S.legR[0], bone); L.limb(knee, foot, S.legR[1], S.legR[1], bone);
+      L.disc(knee[0], knee[1], 2.3, bone); L.disc(foot[0], foot[1], 1.9, bone);
+      L.limb(foot, add(foot, dir(leg.a + leg.k + 90, 3.8)), 1.5, 1.1, bone);
+      return;
+    }
     L.limb(joint, knee, S.legR[0], (S.legR[0] + S.legR[1]) / 2, C(k)(S.pants));
     L.limb(knee, foot, S.legR[1] + 0.2, S.legR[1], C(k)(S.pants));
     const toe = add(foot, dir(leg.a + leg.k + 90, 4));
@@ -141,6 +158,14 @@ function drawFrame(S, pose) {
   const drawArm = (L, arm, sh, k) => {
     const [a, e] = arm;
     const elbow = add(sh, dir(a, S.upper)), hand = add(elbow, dir(a + e, S.fore));
+    if (S.kind === 'skeleton') {
+      const bone = C(k)(S.skin);
+      L.disc(sh[0], sh[1], 2.2, bone);
+      L.limb(sh, elbow, S.armR[0], S.armR[0], bone); L.limb(elbow, hand, S.armR[1], S.armR[1], bone);
+      L.disc(elbow[0], elbow[1], 2, bone); L.disc(hand[0], hand[1], S.fistR, bone);
+      for (const spread of [-30, 0, 30]) L.limb(hand, add(hand, dir(a + e + spread, 3.2)), 0.9, 0.6, bone); // fingers
+      return;
+    }
     L.limb(sh, elbow, S.armR[0], (S.armR[0] + S.armR[1]) / 2, C(k)(S.skin));
     L.limb(elbow, hand, S.armR[1], S.armR[1] - 0.2, C(k)(S.skin));
     if (S.kind === 'zombie') L.limb(sh, lerp(sh, elbow, 0.5), S.armR[0] + 0.4, S.armR[0] + 0.2, C(k)(S.shirt));
@@ -163,14 +188,23 @@ function drawFrame(S, pose) {
   const body = new Layer();
   const k1 = C(1);
   if (S.kind === 'hero2') body.limb(add(headC, [-5, -2]), add(headC, [-11, 5]), 2.8, 1.6, k1(S.hair)); // ponytail
-  body.poly(S.shape.map(([f, s]) => pt(f, s)), k1(S.shirt));
+  if (S.kind === 'skeleton') { // spine, ribcage, pelvis
+    const bone = k1(S.skin);
+    body.limb(pt(-1, -1), neck, 1.5, 1.4, bone);
+    body.disc(...pt(0, 0.5), 3.4, bone);
+    body.disc(...pt(1.5, 0.5), 1.2, mul(rgb(S.skin), 0.45)); // hip socket shadow
+    for (const [s0, w] of [[7, 4.5], [9.4, 5.3], [11.8, 5.6], [14.2, 5]]) body.limb(pt(-w * 0.75, s0 + 0.6), pt(w, s0), 1.05, 1.05, bone);
+    body.limb(pt(4.5, 7), pt(5.2, 14.5), 0.9, 0.9, bone); // sternum
+  } else body.poly(S.shape.map(([f, s]) => pt(f, s)), k1(S.shirt));
   if (S.kind === 'zombie') { // tears in the shirt show skin
     const r = rng(S.seed);
     for (let i = 0; i < 7; i++) { const p = pt(-5 + r() * 10, 4 + r() * 10); body.disc(p[0], p[1], 0.8 + r() * 0.9, k1(S.skin)); }
   }
-  body.poly([pt(-6.5, -3), pt(6.5, -3), pt(6.8, 4), pt(-6.8, 4)], k1(S.pants));
-  body.poly([pt(-6.8, 2.6), pt(6.8, 2.6), pt(6.8, 4.1), pt(-6.8, 4.1)], k1(S.belt));
-  body.limb(neck, lerp(neck, headC, 0.6), 2.8, 2.8, k1(S.skin));
+  if (S.kind !== 'skeleton') {
+    body.poly([pt(-6.5, -3), pt(6.5, -3), pt(6.8, 4), pt(-6.8, 4)], k1(S.pants));
+    body.poly([pt(-6.8, 2.6), pt(6.8, 2.6), pt(6.8, 4.1), pt(-6.8, 4.1)], k1(S.belt));
+    body.limb(neck, lerp(neck, headC, 0.6), 2.8, 2.8, k1(S.skin));
+  } else body.limb(neck, lerp(neck, headC, 0.6), 1.4, 1.4, k1(S.skin));
   drawHead(body, S, headC, hfw, hup, P);
   frame.over(body.finish());
 
@@ -200,6 +234,15 @@ function drawHead(L, S, c, fw, up, P) {
     L.disc(...at(3, 3.4), 2, hair);
     for (let f = -6; f <= 1; f++) dot(at(f, 3.2), rgb('#d8433a')); // headband
     dot(at(3.2, 0.2), 0x1a1418); dot(at(3.2, -0.8), 0x1a1418);
+  } else if (S.kind === 'skeleton') {
+    L.disc(...at(-0.3, 0.6), 6.1, skin);                     // cranium
+    L.disc(...at(2.6, -2.6), 3.3, skin);                     // cheekbone / upper jaw
+    const jaw = at(2.4, -5.3 - P.open * 0.6);
+    L.limb(at(-1, -3.6), jaw, 1.6, 1.8, skin);              // lower jaw
+    L.disc(...at(2.8, 0.3), 1.9, 0x1a1418);                  // eye socket
+    dot(at(3.1, 0.3), rgb(S.eye)); dot(at(2.6, 0.3), mul(rgb(S.eye), 0.6));
+    dot(at(5.2, -1.6), 0x1a1418);                            // nose hole
+    for (let f = 1.5; f <= 4.5; f += 1.5) dot(at(f, -4.2), 0x6a6458); // teeth gaps
   } else { // zombie
     L.disc(...at(0, 0), 5.9, skin);
     L.disc(...at(2.2, -3.4), 3.6, skin);
@@ -310,7 +353,7 @@ function zombieAnims() {
 
 function buildSheet(charKey) {
   const S = CHARS[charKey];
-  const anims = S.kind === 'zombie' ? zombieAnims() : heroAnims();
+  const anims = S.kind === 'zombie' || S.kind === 'skeleton' ? zombieAnims() : heroAnims();
   const cols = Math.max(...anims.map(a => a.frames.length));
   const w = cols * FW, h = anims.length * FH;
   const rgba = new Uint8Array(w * h * 4);

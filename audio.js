@@ -3,9 +3,9 @@
 // (written by tools/cut-sounds.js); otherwise synthesises everything with Web Audio.
 'use strict';
 const Sound = (() => {
-  const manifest = Object.assign({ soundtrack: null, loop: null, zombie: [], punch: [] }, window.AUDIO_MANIFEST);
+  const manifest = Object.assign({ soundtrack: null, loop: null, zombie: [], punch: [], skeleton: [] }, window.AUDIO_MANIFEST);
   let ac = null, master, musicBus, sfxBus, started = false, muted = false;
-  const buffers = { soundtrack: null, zombie: [], punch: [] };
+  const buffers = { soundtrack: null, zombie: [], punch: [], skeleton: [] };
 
   async function load(url) {
     const res = await fetch(url);
@@ -24,7 +24,7 @@ const Sound = (() => {
 
     const jobs = [];
     if (manifest.soundtrack) jobs.push(load(manifest.soundtrack).then(b => buffers.soundtrack = b).catch(() => {}));
-    for (const kind of ['zombie', 'punch'])
+    for (const kind of ['zombie', 'punch', 'skeleton'])
       for (const url of manifest[kind]) jobs.push(load(url).then(b => buffers[kind].push(b)).catch(() => {}));
     await Promise.all(jobs);
 
@@ -121,8 +121,29 @@ const Sound = (() => {
 
   // ---------------------------------------------------------------- public SFX
   // pan: -1 (left of screen) .. 1 (right)
-  function zombieSpawn(pan, fromWall) {
+  // Bone rattle: a burst of dry clicks with hollow knocks (synth fallback for skeletons)
+  function rattle(pan, vol, n = 10) {
+    const t0 = ac.currentTime;
+    for (let i = 0; i < n; i++) {
+      const t = t0 + i * (0.025 + Math.random() * 0.035);
+      const s = noise(), f = ac.createBiquadFilter(), g = ac.createGain();
+      f.type = 'bandpass'; f.frequency.value = 1800 + Math.random() * 2500; f.Q.value = 6;
+      env(g, t, 0.001, vol * (0.5 + Math.random() * 0.5), 0.025); s.connect(f); f.connect(g); g.connect(panner(pan)); s.start(t); s.stop(t + 0.05);
+      if (i % 3 === 0) {
+        const o = ac.createOscillator(), og = ac.createGain();
+        o.frequency.setValueAtTime(500 + Math.random() * 500, t); o.frequency.exponentialRampToValueAtTime(250, t + 0.05);
+        env(og, t, 0.001, vol * 0.6, 0.05); o.connect(og); og.connect(panner(pan)); o.start(t); o.stop(t + 0.08);
+      }
+    }
+  }
+  function zombieSpawn(pan, mode, sheet = 'zombie') {
     if (!ac) return;
+    const fromWall = mode === 'wall';
+    if (sheet.startsWith('skeleton')) {
+      if (buffers.skeleton.length) playBuffer(buffers.skeleton[Math.floor(Math.random() * buffers.skeleton.length)], pan, 0.45, 0.9 + Math.random() * 0.2);
+      else rattle(pan, 0.5);
+      return;
+    }
     if (buffers.zombie.length) {
       const b = buffers.zombie[Math.floor(Math.random() * buffers.zombie.length)];
       playBuffer(b, pan, 0.32, 0.9 + Math.random() * 0.2);
@@ -131,8 +152,13 @@ const Sound = (() => {
       synthZombie(kinds[Math.floor(Math.random() * kinds.length)], pan, 0.25);
     }
   }
-  function zombieDie(pan) {
+  function zombieDie(pan, sheet = 'zombie') {
     if (!ac) return;
+    if (sheet.startsWith('skeleton')) { // bones clatter to the floor
+      if (buffers.skeleton.length) playBuffer(buffers.skeleton[Math.floor(Math.random() * buffers.skeleton.length)], pan, 0.4, 0.75);
+      else rattle(pan, 0.45, 16);
+      return;
+    }
     if (buffers.zombie.length) {
       playBuffer(buffers.zombie[Math.floor(Math.random() * buffers.zombie.length)], pan, 0.22, 0.65);
     } else synthZombie('gurgle', pan, 0.18);
@@ -174,6 +200,29 @@ const Sound = (() => {
       o.type = 'sine'; o.frequency.setValueAtTime(300 + Math.random() * 300, bt); o.frequency.exponentialRampToValueAtTime(900, bt + 0.05);
       env(og, bt, 0.005, 0.18, 0.05); o.connect(og); og.connect(panner(pan)); o.start(bt); o.stop(bt + 0.08);
     }
+  }
+  function land(pan) { // skeleton hits the floor
+    if (!ac) return;
+    const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(50, t + 0.1);
+    env(g, t, 0.002, 0.5, 0.12); o.connect(g); g.connect(panner(pan)); o.start(t); o.stop(t + 0.15);
+    rattle(pan, 0.3, 5);
+  }
+  function metal(pan, freqs, vol, len) {
+    const t = ac.currentTime;
+    for (const f of freqs) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'triangle'; o.frequency.value = f * (0.97 + Math.random() * 0.06);
+      env(g, t, 0.002, vol, len); o.connect(g); g.connect(panner(pan)); o.start(t); o.stop(t + len + 0.05);
+    }
+  }
+  function clang(pan) { if (ac) { metal(pan, [820, 1290, 1910], 0.15, 0.35); hit(pan); } }
+  function crash(pan) {
+    if (!ac) return;
+    metal(pan, [430, 690, 1120, 1580, 2230], 0.12, 0.6);
+    const t = ac.currentTime, n = noise(), f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'highpass'; f.frequency.value = 2500; env(g, t, 0.003, 0.4, 0.35);
+    n.connect(f); f.connect(g); g.connect(panner(pan)); n.start(t); n.stop(t + 0.4);
   }
   function revive() {
     if (!ac) return;
@@ -235,5 +284,5 @@ const Sound = (() => {
     schedule();
   }
 
-  return { start, toggleMute, zombieSpawn, zombieDie, hit, whoosh, hurt, revive, splash, get muted() { return muted; } };
+  return { start, toggleMute, zombieSpawn, zombieDie, hit, whoosh, hurt, revive, splash, land, clang, crash, get muted() { return muted; } };
 })();
