@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Punching Game — audio clips</title>
+<style>
+  body { margin: 0; padding: 24px 32px; background: #15131b; color: #ddd; font-family: system-ui, sans-serif; max-width: 900px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 28px 0 8px; color: #fff; }
+  p { margin: 4px 0 10px; opacity: .8; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 6px 10px 6px 0; border-bottom: 1px solid #2a2733; font-size: 14px; vertical-align: middle; }
+  td.name { font-family: ui-monospace, monospace; white-space: nowrap; }
+  td.src { opacity: .7; white-space: nowrap; }
+  audio { height: 32px; width: 320px; }
+  button { background: #2d2a38; color: #fff; border: 1px solid #444; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover { background: #3a3648; }
+</style>
+</head>
+<body>
+<h1>Audio clips used in Punching Game</h1>
+<p>Everything the game plays from <code>assets/audio/</code>. Tell me any clip numbers to drop or swap.</p>
+
+<h2>Soundtrack (loops)</h2>
+<p>One repeat of the track, 6:35.65 long, cut from 25:00 in the source video. The file has 1 s of padding either side; the game loops between the exact repeat points.</p>
+<table><tbody id="music"></tbody></table>
+<p><button id="seam">▶ Play across the loop seam</button> plays the last 5 s of the loop, then wraps to the start the way the game does.</p>
+
+<h2>Zombie spawn sounds</h2>
+<p>One is picked at random each time a zombie breaks through the ground or a wall (pitch varied ±10%). A dying zombie reuses one at lower pitch.</p>
+<table><tbody id="zombie"></tbody></table>
+
+<h2>Punch hits</h2>
+<p>One is picked at random each time a punch lands, and when a player gets hit.</p>
+<table><tbody id="punch"></tbody></table>
+
+<script src="assets/audio/audio-manifest.js"></script>
+<script>
+// Where each clip came from in its source video (seconds).
+const SOURCES = {
+  zombie: { video: 'ZOMBIE sound effects pack', at: [null, null, [10.72, 12.92], [26.06, 28.26], [31.42, 33.62], [44.58, 46.78], [55.00, 57.20], [66.02, 68.22]] },
+  punch:  { video: 'punch sound effects', at: [[0.765, 1.065], [1.885, 2.185], [4.295, 4.595], [6.185, 6.485], [8.485, 8.785], [13.005, 13.305], [15.905, 16.205], [16.995, 17.295]] },
+};
+const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
+const M = window.AUDIO_MANIFEST;
+function row(tbody, url, label, src) {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td class="name">${label}</td><td><audio controls preload="none" src="${url}"></audio></td><td class="src">${src}</td>`;
+  document.getElementById(tbody).append(tr);
+}
+if (M.soundtrack) row('music', M.soundtrack, M.soundtrack.split('/').pop(), 'source 25:00 – 31:35.65');
+for (const kind of ['zombie', 'punch']) M[kind].forEach(url => {
+  const at = SOURCES[kind].at[parseInt(url.match(/-(\d+)\./)[1]) - 1]; // by clip number
+  row(kind, url, url.split('/').pop(), at ? `${SOURCES[kind].video} · ${fmt(at[0])} – ${fmt(at[1])}` : '');
+});
+
+let ac, playing;
+document.getElementById('seam').onclick = async () => {
+  ac = ac || new AudioContext();
+  if (playing) { playing.stop(); playing = null; return; }
+  const buf = await ac.decodeAudioData(await (await fetch(M.soundtrack)).arrayBuffer());
+  const src = ac.createBufferSource();
+  src.buffer = buf; src.loop = true; src.loopStart = M.loop.start; src.loopEnd = M.loop.end;
+  src.connect(ac.destination); src.start(0, M.loop.end - 5); src.stop(ac.currentTime + 12);
+  playing = src; src.onended = () => playing = null;
+};
+</script>
+</body>
+</html>

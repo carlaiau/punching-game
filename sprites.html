@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Sprite sheets</title>
+<style>
+  body { margin: 0; padding: 20px; background: #20242e; color: #ddd; font-family: system-ui, sans-serif; }
+  h2 { margin: 24px 0 8px; font-size: 16px; }
+  .row { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+  .sheet { image-rendering: pixelated; background: repeating-conic-gradient(#3a3f4c 0 25%, #2e323d 0 50%) 0 0 / 16px 16px; }
+  .anims { display: flex; flex-wrap: wrap; gap: 10px; }
+  .anim { text-align: center; font-size: 12px; opacity: .9; }
+  .anim canvas { display: block; image-rendering: pixelated; background: #2a2f3a; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div id="out"></div>
+<script src="assets/sprites-meta.js"></script>
+<script>
+const out = document.getElementById('out');
+const players = [];
+for (const [name, meta] of Object.entries(window.SPRITE_META)) {
+  const img = new Image(); img.src = `assets/${name}.png`;
+  const h = document.createElement('h2'); h.textContent = `${name}.png`; out.append(h);
+  const row = document.createElement('div'); row.className = 'row'; out.append(row);
+  img.className = 'sheet'; img.onload = () => { img.style.width = img.width * 2 + 'px'; };
+  row.append(img);
+  const anims = document.createElement('div'); anims.className = 'anims'; row.append(anims);
+  for (const [anim, a] of Object.entries(meta.anims)) {
+    const box = document.createElement('div'); box.className = 'anim';
+    const c = document.createElement('canvas'); c.width = meta.frameW * 3; c.height = meta.frameH * 3;
+    box.append(c, `${anim} (${a.frames})`); anims.append(box);
+    players.push({ img, meta, a, ctx: c.getContext('2d') });
+  }
+}
+function tick(now) {
+  for (const p of players) {
+    const n = p.a.loop ? Math.floor(now / 1000 * p.a.fps) % p.a.frames
+                       : Math.min(p.a.frames - 1, Math.floor(now / 1000 * p.a.fps) % (p.a.frames + 6));
+    p.ctx.imageSmoothingEnabled = false;
+    p.ctx.clearRect(0, 0, p.ctx.canvas.width, p.ctx.canvas.height);
+    if (p.img.complete) p.ctx.drawImage(p.img, n * p.meta.frameW, p.a.row * p.meta.frameH, p.meta.frameW, p.meta.frameH,
+      0, 0, p.meta.frameW * 3, p.meta.frameH * 3);
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

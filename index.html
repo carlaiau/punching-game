@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Punching Game</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #ddd; font-family: system-ui, sans-serif; }
+  body { display: grid; place-items: center; }
+  /* Fill the window as far as a 16:9 frame allows; the rest is letterboxed. */
+  canvas {
+    display: block; image-rendering: pixelated;
+    width: min(100vw, calc(100dvh * 16 / 9)); height: min(100dvh, calc(100vw * 9 / 16));
+  }
+  .help {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+    padding: 8px 14px; border-radius: 8px; background: #000a;
+    font-size: 14px; text-align: center; transition: opacity .6s; pointer-events: none;
+  }
+  .help b { color: #fff; }
+  body.playing .help { opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="game" width="960" height="540"></canvas>
+<div class="help">
+  <b style="color:#8ab4ff">P1</b> A / D move · W jump · S punch &nbsp;|&nbsp;
+  <b style="color:#ff8a7a">P2</b> ← / → move · ↑ jump · ↓ punch &nbsp;|&nbsp; R restart · M mute · F fullscreen<br>
+  Stand next to a downed partner to revive them. Both of you must reach the EXIT.
+</div>
+<script src="assets/sprites-meta.js"></script>
+<script src="assets/audio/audio-manifest.js"></script>
+<script src="audio.js"></script>
+<script>
+'use strict';
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const META = window.SPRITE_META;
+const SCALE = 2;
+
+// ---------------------------------------------------------------- tunables
+const GRAVITY = 0.65, MAX_FALL = 15;
+const P_SPEED = 4.4, P_JUMP = -14, P_HP = 100;
+const PUNCH_TIME = 12, PUNCH_CD = 15, PUNCH_DMG = 12, PUNCH_KNOCK = 6;
+// Difficulty ramps with how far the team has got (0 at the start, 1 at the EXIT).
+// Kid-friendly start: one slow zombie at a time, long warnings, light hits.
+const DIFF = {
+  maxAlive:   [1, 6],     // zombies on screen at once
+  spawnEvery: [330, 120], // ticks between spawn attempts (60 ticks = 1 s)
+  speed:      [2.2, 3.7], // run speed (players run 4.4)
+  hp:         [24, 36],   // 2 punches early, 3 late
+  damage:     [5, 9],
+  warning:    [80, 50],   // ticks of cracking ground / shaking wall before they appear
+  attackRest: [70, 35],   // ticks between claw attacks
+  pounce:     [0.0, 0.02],// chance per tick of a leap attack
+  riverSense: [0.3, 0.9], // chance a zombie knows to jump slime rivers
+};
+const lerp = (a, b, t) => a + (b - a) * t;
+const diff = key => lerp(DIFF[key][0], DIFF[key][1], progress());
+function progress() { return players ? clamp(Math.max(...players.map(p => p.x)) / EXIT_X, 0, 1) : 0; }
+const REVIVE_TICKS = 120;
+
+// ---------------------------------------------------------------- level
+const GROUND_Y = 470;
+const LEVEL_W = 5200;
+const EXIT_X = LEVEL_W - 170;
+// Solid brick walls / crates: full collision, zombies can burst out of tall ones.
+const solids = [
+  { x: 700,  y: 340, w: 70,  h: 130 },
+  { x: 1300, y: 400, w: 90,  h: 70, crate: true },
+  { x: 1760, y: 330, w: 80,  h: 140 },
+  { x: 2400, y: 390, w: 120, h: 80, crate: true },
+  { x: 2900, y: 330, w: 80,  h: 140 },
+  { x: 3500, y: 345, w: 70,  h: 125 },
+  { x: 4100, y: 330, w: 90,  h: 140 },
+  { x: 4600, y: 400, w: 100, h: 70, crate: true },
+];
+// One-way platforms: you jump up through them and land on top.
+const platforms = [
+  [300, 350, 200], [560, 250, 160], [880, 340, 220], [1100, 230, 180], [1460, 330, 200],
+  [1950, 350, 240], [2120, 240, 160], [2600, 330, 200], [3060, 340, 220], [3260, 230, 180],
+  [3700, 340, 240], [3870, 220, 160], [4300, 330, 200], [4780, 340, 200],
+].map(([x, y, w]) => ({ x, y, w, h: 14 }));
+// Slime rivers: gaps in the ground you have to jump. They get wider further in.
+// (A standing jump covers ~190 px.)
+const rivers = [[1040, 80], [1600, 90], [2200, 100], [2700, 110], [3250, 115], [3860, 125], [4400, 130], [4880, 135]]
+  .map(([x, w]) => ({ x, w }));
+const riverUnder = e => rivers.find(r => e.x >= r.x - 2 && e.x + e.w <= r.x + r.w + 2); // fully over the gap
+const riverAtX = x => rivers.find(r => x > r.x && x < r.x + r.w);
+const tombstones = Array.from({ length: 40 }, (_, i) => ({ x: 150 + i * 127 + ((i * 97) % 60), h: 22 + (i * 37) % 18, w: 18 + (i * 13) % 10 }))
+  .filter(t => !rivers.some(r => t.x + t.w > r.x - 10 && t.x < r.x + r.w + 10));
+
+// ---------------------------------------------------------------- assets
+const IMG = {};
+function loadImages() {
+  return Promise.all(Object.keys(META).map(name => new Promise((res, rej) => {
+    const img = new Image(); img.onload = () => { IMG[name] = img; res(); }; img.onerror = rej;
+    img.src = `assets/${name}.png`;
+  })));
+}
+
+// Pre-rendered backgrounds
+function makeCanvas(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')); return c; }
+function skyline(w, h, color, winColor, seed, minH, maxH) {
+  let s = seed; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  return makeCanvas(w, h, g => {
+    let x = 0;
+    while (x < w) {
+      const bw = 40 + r() * 90, bh = minH + r() * (maxH - minH);
+      g.fillStyle = color; g.fillRect(x, h - bh, bw, bh);
+      if (winColor) for (let wy = h - bh + 10; wy < h - 10; wy += 14) for (let wx = x + 6; wx < x + bw - 8; wx += 12)
+        if (r() < 0.22) { g.fillStyle = winColor; g.fillRect(wx, wy, 5, 7); }
+      x += bw + r() * 12;
+    }
+  });
+}
+const bgFar = skyline(1400, 260, '#2b2340', null, 7, 60, 200);
+const bgNear = skyline(1400, 260, '#1c1828', '#d9a64a55', 99, 40, 160);
+const brick = makeCanvas(32, 16, g => {
+  g.fillStyle = '#5a2f2b'; g.fillRect(0, 0, 32, 16);
+  g.fillStyle = '#7a3e35'; g.fillRect(1, 1, 14, 6); g.fillRect(17, 1, 14, 6); g.fillRect(-7, 9, 14, 6); g.fillRect(9, 9, 14, 6); g.fillRect(25, 9, 14, 6);
+  g.fillStyle = '#8d4b40'; g.fillRect(1, 1, 14, 1); g.fillRect(17, 1, 14, 1); g.fillRect(9, 9, 14, 1);
+});
+const brickPat = ctx.createPattern(brick, 'repeat');
+const stars = Array.from({ length: 70 }, (_, i) => ({ x: (i * 137) % W, y: (i * 71) % 260, b: (i % 3) / 3 }));
+
+// ---------------------------------------------------------------- input
+const keys = new Set(), pressed = new Set();
+const GAME_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyR'];
+addEventListener('keydown', e => {
+  Sound.start(); // audio may only start after a user gesture
+  if (e.code === 'KeyM' && !e.repeat) Sound.toggleMute();
+  if (e.code === 'KeyF' && !e.repeat) {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+  if (GAME_KEYS.includes(e.code)) setTimeout(() => document.body.classList.add('playing'), 4000);
+  if (GAME_KEYS.includes(e.code)) e.preventDefault();
+  if (!keys.has(e.code)) pressed.add(e.code);
+  keys.add(e.code);
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+
+// ---------------------------------------------------------------- helpers
+const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const approach = (v, t, d) => v < t ? Math.min(t, v + d) : Math.max(t, v - d);
+const rand = (a, b) => a + Math.random() * (b - a);
+const cx = e => e.x + e.w / 2;
+const feet = e => e.y + e.h;
+const panOf = x => clamp(((x - cam.x) / W) * 2 - 1, -1, 1) * 0.8;
+
+function moveBody(e) {
+  e.hitWall = 0;
+  e.x += e.vx;
+  for (const s of solids) if (overlap(e, s)) {
+    if (e.vx > 0) { e.x = s.x - e.w; e.hitWall = 1; } else if (e.vx < 0) { e.x = s.x + s.w; e.hitWall = -1; }
+  }
+  if (e.x < 0) { e.x = 0; e.hitWall = -1; }
+  if (e.x > LEVEL_W - e.w) { e.x = LEVEL_W - e.w; e.hitWall = 1; }
+  if (e.y + e.h > GROUND_Y + 1) { // down in a slime river: its banks are walls
+    const r = riverAtX(e.x + e.w / 2);
+    if (r) e.x = clamp(e.x, r.x, r.x + r.w - e.w);
+  }
+
+  const prevBottom = e.y + e.h;
+  e.vy = Math.min(e.vy + GRAVITY, MAX_FALL);
+  e.y += e.vy;
+  e.onGround = false;
+  for (const s of solids) if (overlap(e, s)) {
+    if (e.vy > 0) { e.y = s.y - e.h; e.vy = 0; e.onGround = true; } else if (e.vy < 0) { e.y = s.y + s.h; e.vy = 0; }
+  }
+  if (e.vy >= 0) for (const p of platforms) {
+    if (prevBottom <= p.y && e.y + e.h >= p.y && e.x + e.w > p.x && e.x < p.x + p.w) { e.y = p.y - e.h; e.vy = 0; e.onGround = true; }
+  }
+  if (e.y + e.h >= GROUND_Y && e.y + e.h - e.vy <= GROUND_Y + 1 && !riverUnder(e)) { e.y = GROUND_Y - e.h; e.vy = 0; e.onGround = true; }
+}
+
+function setAnim(e, name) { if (e.anim !== name) { e.anim = name; e.animT = 0; } }
+function animFrame(sheet, name, t) {
+  const a = META[sheet].anims[name], n = Math.floor(t * a.fps / 60);
+  return a.loop ? n % a.frames : Math.min(a.frames - 1, n);
+}
+
+// ---------------------------------------------------------------- state
+let players, zombies, particles, cam, game;
+
+function makePlayer(i) {
+  return {
+    i, sheet: i === 0 ? 'hero1' : 'hero2', name: `P${i + 1}`, color: i === 0 ? '#8ab4ff' : '#ff8a7a',
+    controls: i === 0 ? { left: 'KeyA', right: 'KeyD', jump: 'KeyW', punch: 'KeyS' }
+                      : { left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', punch: 'ArrowDown' },
+    x: 110 + i * 90, y: GROUND_Y - 90, w: 30, h: 90, vx: 0, vy: 0, onGround: true, facing: 1,
+    hp: P_HP, down: false, hurtT: 0, invulnT: 0, punchT: 0, punchCD: 0, combo: 0, hitSet: new Set(),
+    reviveT: 0, anim: 'idle', animT: 0,
+  };
+}
+
+function reset() {
+  players = [makePlayer(0), makePlayer(1)];
+  zombies = []; particles = [];
+  cam = { x: 0, shake: 0 };
+  game = { t: 0, kills: 0, state: 'play', spawnT: 240, banner: 180 };
+}
+
+// ---------------------------------------------------------------- particles
+function burst(x, y, n, color, spd = 4, grav = 0.3, size = 4, life = 30) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, Math.PI * 2), v = rand(spd * 0.3, spd);
+    particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - spd * 0.4, grav, size: rand(size * 0.5, size), life: rand(life * 0.6, life), max: life, color });
+  }
+}
+function updateParticles() {
+  for (const p of particles) {
+    p.x += p.vx; p.y += p.vy; p.vy += p.grav; p.life--;
+    if (p.grav > 0 && p.y > GROUND_Y) { p.y = GROUND_Y; p.vy *= -0.3; p.vx *= 0.6; }
+  }
+  particles = particles.filter(p => p.life > 0);
+}
+
+// ---------------------------------------------------------------- players
+function updatePlayer(p) {
+  const c = p.controls;
+  p.animT++;
+  if (p.invulnT > 0) p.invulnT--;
+  if (p.down) {
+    p.vx *= 0.85; moveBody(p); setAnim(p, 'ko');
+    return;
+  }
+  const stunned = p.hurtT > 0;
+  if (p.hurtT > 0) p.hurtT--;
+  if (p.punchCD > 0) p.punchCD--;
+
+  if (!stunned) {
+    let dir = 0;
+    if (keys.has(c.left)) dir -= 1;
+    if (keys.has(c.right)) dir += 1;
+    const speed = p.punchT > 0 && p.onGround ? P_SPEED * 0.35 : P_SPEED;
+    p.vx = approach(p.vx, dir * speed, 1.2);
+    if (dir && p.punchT === 0) p.facing = dir;
+    if (pressed.has(c.jump) && p.onGround) { p.vy = P_JUMP; burst(cx(p), feet(p), 5, '#6b5a48', 2, 0.2, 3, 14); }
+    if (pressed.has(c.punch) && p.punchCD === 0) {
+      p.punchT = PUNCH_TIME; p.punchCD = PUNCH_CD; p.hitSet.clear(); p.combo ^= 1;
+      Sound.whoosh(panOf(cx(p)));
+    }
+  } else p.vx *= 0.9;
+
+  if (p.punchT > 0) {
+    p.punchT--;
+    const t = PUNCH_TIME - p.punchT;
+    if (t >= 3 && t <= 8) {
+      const fist = { x: p.facing > 0 ? p.x + p.w - 4 : p.x - 40, y: p.y + 14, w: 44, h: 30 };
+      for (const z of zombies) {
+        if (!z.hittable || p.hitSet.has(z) || !overlap(fist, z)) continue;
+        p.hitSet.add(z);
+        hurtZombie(z, p.facing, fist);
+      }
+    }
+  }
+
+  moveBody(p);
+  if (p.onGround) { p.safeX = p.x; p.safeY = p.y; }
+  if (feet(p) > GROUND_Y + 40) slimePlayer(p);
+
+  // animation
+  if (p.hurtT > 0) setAnim(p, 'hurt');
+  else if (p.punchT > 0) setAnim(p, p.combo ? 'punch' : 'punch2');
+  else if (!p.onGround) setAnim(p, p.vy < 0 ? 'jump' : 'fall');
+  else if (Math.abs(p.vx) > 0.5) setAnim(p, 'run');
+  else setAnim(p, 'idle');
+}
+
+function hurtPlayer(p, dir) {
+  if (p.down || p.invulnT > 0) return;
+  p.hp = Math.max(0, Math.round(p.hp - diff('damage')));
+  p.vx = dir * 6; p.vy = -5; p.hurtT = 16; p.invulnT = 50; p.punchT = 0;
+  cam.shake = 6;
+  Sound.hurt(panOf(cx(p)));
+  burst(cx(p), p.y + 30, 8, '#c0392b', 3, 0.3, 3, 24);
+  if (p.hp <= 0) { p.down = true; p.reviveT = 0; p.vx = dir * 4; }
+}
+
+function updateRevives() {
+  for (const p of players) {
+    if (!p.down) continue;
+    const helper = players.find(o => o !== p && !o.down && Math.abs(cx(o) - cx(p)) < 60 && Math.abs(feet(o) - feet(p)) < 50);
+    p.reviveT = helper ? p.reviveT + 1 : Math.max(0, p.reviveT - 2);
+    if (p.reviveT >= REVIVE_TICKS) {
+      p.down = false; p.hp = 50; p.invulnT = 90; p.reviveT = 0; p.vy = -6;
+      burst(cx(p), p.y + 40, 20, '#9fffb0', 4, 0.05, 4, 40);
+      Sound.revive();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- zombies
+function makeZombie(x, footY, mode, dir, face) {
+  const z = {
+    sheet: Math.random() < 0.5 ? 'zombie' : 'zombie2',
+    x, y: footY - 84, w: 30, h: 84, vx: 0, vy: 0, onGround: true, facing: dir,
+    hp: diff('hp'), warn: Math.round(diff('warning')), state: 'telegraph', t: 0, mode, face, surfaceY: footY,
+    speed: diff('speed') + rand(0, 0.4), smart: Math.random() < diff('riverSense'), jump: rand(-13.5, -15), attackCD: 40, jumpCD: 20,
+    hittable: false, anim: 'idle', animT: 0,
+  };
+  zombies.push(z);
+  return z;
+}
+
+function wallFaces() {
+  const faces = [];
+  for (const s of solids) {
+    if (s.h < 100) continue;
+    faces.push({ x: s.x, dir: -1, s }, { x: s.x + s.w, dir: 1, s });
+  }
+  return faces;
+}
+
+function trySpawn() {
+  const alive = zombies.filter(z => z.state !== 'dead').length;
+  const maxAlive = Math.round(diff('maxAlive'));
+  if (alive >= maxAlive) return;
+  const farFromPlayers = x => players.every(p => Math.abs(cx(p) - x) > 150);
+
+  if (Math.random() < 0.45) {
+    const faces = wallFaces().filter(f => f.x > cam.x - 40 && f.x < cam.x + W + 40);
+    const f = faces[Math.floor(Math.random() * faces.length)];
+    if (f && farFromPlayers(f.x)) {
+      const x = f.dir > 0 ? f.x : f.x - 30;
+      const test = { x, y: GROUND_Y - 84, w: 30, h: 84 };
+      if (riverAtX(x + 15) || riverAtX(x) || riverAtX(x + 30)) return;
+      if (!solids.some(s => overlap(s, test))) { makeZombie(x, GROUND_Y, 'wall', f.dir, f); return; }
+    }
+  }
+  // Ground or a platform within view
+  const surfaces = [{ x: 0, y: GROUND_Y, w: LEVEL_W }, ...platforms]
+    .filter(s => s.x + s.w > cam.x + 60 && s.x < cam.x + W - 60);
+  for (let tries = 0; tries < 8; tries++) {
+    const s = surfaces[Math.floor(Math.random() * surfaces.length)];
+    const lo = Math.max(s.x, cam.x + 40), hi = Math.min(s.x + s.w - 30, cam.x + W - 70);
+    if (hi <= lo) continue;
+    const x = rand(lo, hi);
+    const test = { x, y: s.y - 84, w: 30, h: 84 };
+    if (s.y === GROUND_Y && (riverAtX(x - 10) || riverAtX(x + 40))) continue;
+    if (!farFromPlayers(x + 15) || solids.some(o => overlap(o, test))) continue;
+    makeZombie(x, s.y, 'ground', Math.sign(cx(players[0]) - x) || 1);
+    return;
+  }
+}
+
+function hurtZombie(z, dir, fist) {
+  z.hp -= PUNCH_DMG;
+  z.vx = dir * PUNCH_KNOCK; z.vy = -4; z.facing = -dir;
+  cam.shake = Math.max(cam.shake, 3);
+  Sound.hit(panOf(cx(z)));
+  burst(fist.x + fist.w / 2, fist.y + 10, 6, '#fff3b0', 4, 0, 3, 10);
+  burst(cx(z), z.y + 25, 6, '#7fbf4f', 3, 0.35, 4, 26);
+  if (z.hp <= 0) {
+    z.state = 'dead'; z.t = 0; z.hittable = false; z.vx = dir * 5; z.vy = -6;
+    game.kills++;
+    Sound.zombieDie(panOf(cx(z)));
+  } else { z.state = 'hurt'; z.t = 0; }
+}
+
+function slimePlayer(p) {
+  burst(cx(p), GROUND_Y + 14, 22, '#7dff4a', 5, 0.3, 5, 34);
+  Sound.splash(panOf(cx(p)));
+  p.hp = Math.max(0, p.hp - 15);
+  // pop back out onto the bank they jumped from
+  const r = riverAtX(cx(p)) || rivers.find(r => Math.abs(r.x - p.x) < 300);
+  let x = p.safeX ?? p.x;
+  if (r && x + p.w > r.x && x < r.x + r.w) x = (x < r.x + r.w / 2) ? r.x - p.w - 6 : r.x + r.w + 6;
+  p.x = x; p.y = (p.safeY ?? GROUND_Y - p.h) - 10; p.vx = 0; p.vy = -6; p.invulnT = 60; p.punchT = 0;
+  if (p.hp <= 0) { p.down = true; p.reviveT = 0; }
+}
+
+function updateZombie(z) {
+  z.t++; z.animT++;
+  if (z.attackCD > 0) z.attackCD--;
+  if (z.jumpCD > 0) z.jumpCD--;
+
+  switch (z.state) {
+    case 'telegraph': { // ground cracks / wall shakes before it breaks through
+      if (z.t % 6 === 0) {
+        if (z.mode === 'ground') burst(cx(z) + rand(-12, 12), z.surfaceY, 2, '#5b4636', 2.5, 0.25, 3, 18);
+        else burst(z.face.x, rand(z.face.s.y + 10, GROUND_Y - 10), 2, '#8d4b40', 2.5, 0.3, 3, 18);
+      }
+      if (z.t >= z.warn) {
+        z.state = z.mode === 'ground' ? 'rise' : 'burst'; z.t = 0;
+        Sound.zombieSpawn(panOf(cx(z)), z.mode === 'wall');
+        if (z.mode === 'ground') burst(cx(z), z.surfaceY, 18, '#5b4636', 5, 0.35, 5, 34);
+        else { burst(z.face.x, GROUND_Y - 50, 22, '#8d4b40', 6, 0.4, 5, 40); cam.shake = 4; }
+      }
+      return;
+    }
+    case 'rise':
+    case 'burst': {
+      setAnim(z, z.state);
+      if (z.t % 5 === 0) burst(z.mode === 'ground' ? cx(z) : z.face.x, z.mode === 'ground' ? z.surfaceY : GROUND_Y - rand(10, 80),
+        2, z.mode === 'ground' ? '#5b4636' : '#7a3e35', 3, 0.3, 4, 20);
+      if (z.t >= (z.state === 'rise' ? 45 : 30)) { z.state = 'active'; z.t = 0; z.hittable = true; z.jumpCD = 10; }
+      return;
+    }
+    case 'hurt': {
+      z.vx *= 0.88; moveBody(z); setAnim(z, 'hurt');
+      if (z.t >= 16) { z.state = 'active'; z.t = 0; }
+      return;
+    }
+    case 'slimed': return;
+    case 'dead': {
+      z.vx *= 0.9; moveBody(z); setAnim(z, 'die');
+      return;
+    }
+    case 'attack': {
+      z.vx *= 0.7; moveBody(z); setAnim(z, 'attack');
+      if (z.t === 9) {
+        const claw = { x: z.facing > 0 ? z.x + z.w - 4 : z.x - 42, y: z.y + 10, w: 46, h: 50 };
+        for (const p of players) if (overlap(claw, p)) hurtPlayer(p, z.facing);
+      }
+      if (z.t >= 20) { z.state = 'active'; z.t = 0; z.attackCD = Math.round(diff('attackRest')); }
+      return;
+    }
+  }
+
+  // ---- active: chase the nearest standing player
+  const targets = players.filter(p => !p.down);
+  const tgt = targets.sort((a, b) => Math.hypot(cx(a) - cx(z), feet(a) - feet(z)) - Math.hypot(cx(b) - cx(z), feet(b) - feet(z)))[0];
+  if (!tgt) { z.vx = approach(z.vx, 0, 0.5); moveBody(z); setAnim(z, 'idle'); return; }
+
+  const dx = cx(tgt) - cx(z), dy = feet(tgt) - feet(z); // dy < 0: target is higher up
+  if (Math.abs(dx) > 6) z.facing = Math.sign(dx);
+
+  if (Math.abs(dx) < 48 && Math.abs(dy) < 60 && z.attackCD === 0 && z.onGround) {
+    z.state = 'attack'; z.t = 0; setAnim(z, 'attack');
+  } else {
+    let want = Math.abs(dx) > 26 ? Math.sign(dx) : 0;
+    if (dy > 60 && Math.abs(dx) < 50) want = z.facing; // step off the ledge toward them
+    z.vx = approach(z.vx, want * z.speed, 0.7);
+    if (z.onGround && z.jumpCD === 0) {
+      const blocked = z.hitWall !== 0 && want === z.hitWall;
+      const aheadX = cx(z) + Math.sign(z.vx || want) * (z.w / 2 + 22);
+      if (want && feet(z) >= GROUND_Y - 1 && riverAtX(aheadX) && !riverAtX(cx(z)) && z.smart) {
+        z.vy = z.jump; z.vx = want * Math.max(z.speed, 3.4); z.jumpCD = 35;
+      } else
+      if (blocked || (dy < -50 && Math.abs(dx) < 220)) {
+        z.vy = z.jump; z.jumpCD = 35;
+      } else if (Math.abs(dx) > 80 && Math.abs(dx) < 180 && Math.abs(dy) < 30 && Math.random() < diff('pounce')) {
+        z.vy = -9; z.vx = Math.sign(dx) * z.speed * 1.8; z.jumpCD = 50; // pounce
+      }
+    }
+  }
+  moveBody(z);
+  if (feet(z) > GROUND_Y + 30) { // fell in the slime: dissolves
+    z.state = 'slimed'; z.t = 0; z.hittable = false; game.kills++;
+    burst(cx(z), GROUND_Y + 14, 20, '#7dff4a', 5, 0.3, 5, 34);
+    Sound.splash(panOf(cx(z)));
+    return;
+  }
+  if (!z.onGround) setAnim(z, z.vy < 0 ? 'jump' : 'fall');
+  else if (Math.abs(z.vx) > 0.6) setAnim(z, 'run');
+  else setAnim(z, 'idle');
+}
+
+function separateZombies() {
+  const live = zombies.filter(z => z.hittable);
+  for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+    const a = live[i], b = live[j];
+    if (!overlap(a, b)) continue;
+    const push = cx(a) < cx(b) ? -0.8 : 0.8;
+    a.x += push; b.x -= push;
+  }
+}
+
+// ---------------------------------------------------------------- main update
+function update() {
+  if (pressed.has('KeyR')) reset();
+  if (game.state !== 'play') return;
+  game.t++;
+  if (game.banner > 0) game.banner--;
+
+  players.forEach(updatePlayer);
+  updateRevives();
+
+  // co-op camera: follow the midpoint, keep both players on screen
+  const minX = Math.min(...players.map(p => p.x)), maxX = Math.max(...players.map(p => p.x + p.w));
+  const target = clamp((minX + maxX) / 2 - W / 2, 0, LEVEL_W - W);
+  cam.x += (target - cam.x) * 0.1;
+  for (const p of players) p.x = clamp(p.x, cam.x + 6, cam.x + W - 6 - p.w);
+
+  // no new zombies while a partner is down, so there's time to revive them
+  if (players.every(p => !p.down) && --game.spawnT <= 0) {
+    trySpawn();
+    game.spawnT = diff('spawnEvery') * rand(0.8, 1.2);
+  }
+  zombies.forEach(updateZombie);
+  separateZombies();
+  zombies = zombies.filter(z => !(z.state === 'dead' && z.t > 150) && z.state !== 'slimed');
+  // zombies that wander far behind are recycled
+  zombies = zombies.filter(z => z.x > cam.x - 600 || !z.hittable);
+  updateParticles();
+  if (cam.shake > 0) cam.shake *= 0.85;
+
+  if (players.every(p => p.down)) game.state = 'lost';
+  else if (players.every(p => !p.down && p.x > EXIT_X)) game.state = 'won';
+}
+
+// ---------------------------------------------------------------- drawing
+function drawSprite(sheet, anim, frame, footX, footY, facing, alpha = 1) {
+  const m = META[sheet], a = m.anims[anim];
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(Math.round(footX - cam.x), Math.round(footY));
+  if (facing < 0) ctx.scale(-1, 1);
+  ctx.drawImage(IMG[sheet], frame * m.frameW, a.row * m.frameH, m.frameW, m.frameH,
+    -m.anchorX * SCALE, -m.anchorY * SCALE, m.frameW * SCALE, m.frameH * SCALE);
+  ctx.restore();
+}
+
+function drawBackground() {
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+  sky.addColorStop(0, '#120d22'); sky.addColorStop(0.6, '#3a2244'); sky.addColorStop(1, '#7a3b3a');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  for (const s of stars) { ctx.fillStyle = `rgba(255,255,255,${0.3 + s.b * 0.5})`; ctx.fillRect(s.x, s.y, 2, 2); }
+  ctx.fillStyle = '#f3e9c6'; ctx.beginPath(); ctx.arc(780 - cam.x * 0.03, 90, 34, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e2d6ad'; ctx.beginPath(); ctx.arc(770 - cam.x * 0.03, 82, 7, 0, Math.PI * 2); ctx.arc(792 - cam.x * 0.03, 100, 5, 0, Math.PI * 2); ctx.fill();
+  const tile = (img, k, y) => { const off = -((cam.x * k) % img.width); for (let x = off; x < W; x += img.width) ctx.drawImage(img, x, y); };
+  tile(bgFar, 0.15, GROUND_Y - 300);
+  tile(bgNear, 0.4, GROUND_Y - 250);
+}
+
+function drawLevel() {
+  const ox = -cam.x;
+  // tombstones (decor)
+  for (const t of tombstones) {
+    const x = t.x + ox; if (x < -40 || x > W + 40) continue;
+    ctx.fillStyle = '#4b4a58'; ctx.fillRect(x, GROUND_Y - t.h, t.w, t.h);
+    ctx.beginPath(); ctx.arc(x + t.w / 2, GROUND_Y - t.h, t.w / 2, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = '#5f5e6e'; ctx.fillRect(x + 2, GROUND_Y - t.h, 3, t.h);
+    ctx.fillStyle = '#33323e'; ctx.fillRect(x + t.w / 2 - 4, GROUND_Y - t.h + 4, 8, 2); ctx.fillRect(x + t.w / 2 - 1, GROUND_Y - t.h, 2, 10);
+  }
+  // exit door
+  const ex = EXIT_X + ox;
+  ctx.fillStyle = '#1c2a22'; ctx.fillRect(ex, GROUND_Y - 130, 90, 130);
+  const glow = 0.5 + 0.3 * Math.sin(game.t / 10);
+  ctx.fillStyle = `rgba(110,255,150,${glow})`; ctx.fillRect(ex + 10, GROUND_Y - 118, 70, 118);
+  ctx.fillStyle = '#d23b3b'; ctx.fillRect(ex + 15, GROUND_Y - 160, 60, 22);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 16px system-ui'; ctx.textAlign = 'center'; ctx.fillText('EXIT', ex + 45, GROUND_Y - 143);
+
+  // ground
+  ctx.fillStyle = '#2e2420'; ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+  ctx.fillStyle = '#3f5a2c'; ctx.fillRect(0, GROUND_Y, W, 6);
+  ctx.fillStyle = '#4f6f36';
+  for (let x = -((cam.x) % 24); x < W; x += 24) ctx.fillRect(x, GROUND_Y - 2, 6, 3);
+  ctx.fillStyle = '#251c19';
+  for (let x = -((cam.x) % 70); x < W; x += 70) { ctx.fillRect(x + 10, GROUND_Y + 22, 14, 6); ctx.fillRect(x + 44, GROUND_Y + 44, 10, 5); }
+  for (const r of rivers) { // pit walls
+    const x = r.x + ox; if (x > W || x + r.w < 0) continue;
+    ctx.fillStyle = '#0f1a0c'; ctx.fillRect(x, GROUND_Y - 2, r.w, H - GROUND_Y + 2);
+    ctx.fillStyle = '#1a120e'; ctx.fillRect(x - 4, GROUND_Y, 4, H - GROUND_Y); ctx.fillRect(x + r.w, GROUND_Y, 4, H - GROUND_Y);
+  }
+
+  // platforms
+  for (const p of platforms) {
+    const x = p.x + ox; if (x > W || x + p.w < 0) continue;
+    ctx.fillStyle = '#6b4a2e'; ctx.fillRect(x, p.y, p.w, p.h);
+    ctx.fillStyle = '#8a6440'; ctx.fillRect(x, p.y, p.w, 3);
+    ctx.fillStyle = '#3e2a1a'; for (let px = x + 30; px < x + p.w; px += 30) ctx.fillRect(px, p.y + 3, 2, p.h - 3);
+    ctx.strokeStyle = '#1a120c'; ctx.lineWidth = 2; ctx.strokeRect(x, p.y, p.w, p.h);
+  }
+  // solids
+  for (const s of solids) {
+    const x = s.x + ox; if (x > W || x + s.w < 0) continue;
+    if (s.crate) {
+      ctx.fillStyle = '#7a5532'; ctx.fillRect(x, s.y, s.w, s.h);
+      ctx.strokeStyle = '#3e2a1a'; ctx.lineWidth = 3; ctx.strokeRect(x + 2, s.y + 2, s.w - 4, s.h - 4);
+      ctx.beginPath(); ctx.moveTo(x + 4, s.y + 4); ctx.lineTo(x + s.w - 4, s.y + s.h - 4); ctx.moveTo(x + s.w - 4, s.y + 4); ctx.lineTo(x + 4, s.y + s.h - 4); ctx.stroke();
+    } else {
+      ctx.save(); ctx.translate(Math.round(ox), 0); ctx.fillStyle = brickPat; ctx.fillRect(s.x, s.y, s.w, s.h); ctx.restore();
+      ctx.fillStyle = '#6e6a72'; ctx.fillRect(x - 3, s.y - 6, s.w + 6, 8);
+      ctx.strokeStyle = '#1a120c'; ctx.lineWidth = 2; ctx.strokeRect(x, s.y, s.w, s.h);
+    }
+  }
+}
+
+function drawCracks(z) {
+  const k = z.t / z.warn;
+  ctx.strokeStyle = '#120c0a'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (z.mode === 'ground') {
+    const x0 = cx(z) - cam.x, len = 10 + k * 28;
+    for (let i = -1; i <= 1; i += 2) {
+      ctx.moveTo(x0, z.surfaceY + 1); ctx.lineTo(x0 + i * len * 0.5, z.surfaceY + 3 + (i > 0 ? 3 : 1)); ctx.lineTo(x0 + i * len, z.surfaceY + 2);
+    }
+  } else {
+    const fx = z.face.x - cam.x, d = -z.face.dir, top = GROUND_Y - 20 - k * 70;
+    ctx.moveTo(fx + d, GROUND_Y); ctx.lineTo(fx + d * 14 * k, GROUND_Y - 30); ctx.lineTo(fx + d * 4, top);
+    ctx.moveTo(fx + d * 14 * k, GROUND_Y - 30); ctx.lineTo(fx + d * 26 * k, GROUND_Y - 45);
+  }
+  ctx.stroke();
+}
+
+function drawZombie(z) {
+  if (z.state === 'telegraph') { drawCracks(z); return; }
+  const fx = cx(z), fy = feet(z);
+  const frame = animFrame(z.sheet, z.anim, z.animT);
+  if (z.state === 'rise') { // climb up out of the surface, clipped at the surface line
+    const k = Math.min(1, z.t / 40);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, z.surfaceY); ctx.clip();
+    drawSprite(z.sheet, 'rise', frame, fx, fy + (1 - k) * 110, z.facing);
+    ctx.restore();
+    return;
+  }
+  if (z.state === 'burst') { // slide out of the wall face
+    const k = Math.min(1, z.t / 26), d = z.face.dir;
+    const fxs = z.face.x - cam.x;
+    ctx.save(); ctx.beginPath();
+    if (d > 0) ctx.rect(fxs, 0, W, H); else ctx.rect(0, 0, fxs, H);
+    ctx.clip();
+    drawSprite(z.sheet, 'burst', frame, fx - d * (1 - k) * 70, fy, d);
+    ctx.restore();
+    return;
+  }
+  const alpha = z.state === 'dead' && z.t > 120 ? (150 - z.t) / 30 : 1;
+  drawSprite(z.sheet, z.anim, frame, fx, fy, z.facing, alpha);
+}
+
+function drawPlayer(p) {
+  const blink = p.invulnT > 0 && !p.down && Math.floor(p.invulnT / 3) % 2 === 0;
+  let frame = animFrame(p.sheet, p.anim, p.animT);
+  if (p.anim === 'punch' || p.anim === 'punch2') { // sync the pose with the active hit window
+    const t = PUNCH_TIME - p.punchT;
+    frame = t < 3 ? 0 : t <= 8 ? 1 : 2;
+  }
+  drawSprite(p.sheet, p.anim, frame, cx(p), feet(p), p.facing, blink ? 0.35 : 1);
+  // name tag / revive ring
+  const x = cx(p) - cam.x;
+  if (p.down) {
+    ctx.strokeStyle = '#ffffff33'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(x, feet(p) - 60, 16, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#9fffb0';
+    ctx.beginPath(); ctx.arc(x, feet(p) - 60, 16, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.reviveT / REVIVE_TICKS); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('HELP!', x, feet(p) - 84);
+  } else {
+    ctx.fillStyle = p.color; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(p.name, x, p.y - 18);
+  }
+}
+
+function drawSlime() {
+  for (const r of rivers) {
+    const x0 = r.x - cam.x; if (x0 > W || x0 + r.w < 0) continue;
+    const top = GROUND_Y + 16;
+    ctx.fillStyle = '#3fae2a';
+    ctx.beginPath(); ctx.moveTo(x0, H);
+    for (let x = 0; x <= r.w; x += 6) ctx.lineTo(x0 + x, top + Math.sin((x + game.t * 2) / 9) * 2.5);
+    ctx.lineTo(x0 + r.w, H); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#7dff4a';
+    for (let x = 0; x < r.w; x += 6) ctx.fillRect(x0 + x, top - 1 + Math.sin((x + game.t * 2) / 9) * 2.5, 6, 3);
+    ctx.fillStyle = '#b6ff8a';
+    for (let i = 0; i < 3; i++) { // bubbles
+      const ph = (game.t + i * 41 + r.x) % 90, bx = x0 + ((r.x * 7 + i * 37) % (r.w - 12)) + 6;
+      if (ph < 30) { ctx.beginPath(); ctx.arc(bx, top + 10 - ph * 0.3, 2 + ph / 12, 0, Math.PI * 2); ctx.fill(); }
+    }
+    ctx.fillStyle = 'rgba(125,255,74,0.08)'; ctx.fillRect(x0 - 6, top - 40, r.w + 12, 40); // glow
+  }
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.globalAlpha = Math.min(1, p.life / (p.max * 0.4));
+    ctx.fillStyle = p.color;
+    ctx.fillRect(Math.round(p.x - cam.x - p.size / 2), Math.round(p.y - p.size / 2), Math.ceil(p.size), Math.ceil(p.size));
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHUD() {
+  const barW = 260;
+  players.forEach((p, i) => {
+    const x = i === 0 ? 20 : W - 20 - barW;
+    ctx.fillStyle = '#000a'; ctx.fillRect(x, 18, barW, 16);
+    ctx.fillStyle = p.down ? '#555' : p.color;
+    const w = barW * p.hp / P_HP;
+    ctx.fillRect(i === 0 ? x : x + barW - w, 18, w, 16);
+    ctx.strokeStyle = '#fff6'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, 18.5, barW - 1, 15);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui'; ctx.textAlign = i === 0 ? 'left' : 'right';
+    ctx.fillText(p.down ? `${p.name}  DOWN` : `${p.name}  ${p.hp}`, i === 0 ? x : x + barW, 50);
+  });
+  // progress track
+  const tx = W / 2 - 150, tw = 300;
+  ctx.fillStyle = '#000a'; ctx.fillRect(tx, 22, tw, 6);
+  ctx.fillStyle = '#6eff96'; ctx.fillRect(tx + tw - 4, 16, 4, 18);
+  for (const p of players) { ctx.fillStyle = p.color; ctx.fillRect(tx + tw * clamp(cx(p) / EXIT_X, 0, 1) - 3, 18, 6, 14); }
+  ctx.fillStyle = '#ddd'; ctx.font = '12px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText(`Zombies punched out: ${game.kills}   ·   ${Math.floor(game.t / 60)}s`, W / 2, 50);
+
+  ctx.fillStyle = '#ddd'; ctx.font = '11px system-ui'; ctx.textAlign = 'right';
+  ctx.fillText((Sound.muted ? 'sound off (M)' : 'M: mute') + '  ·  F: fullscreen', W - 20, H - 12);
+  ctx.textAlign = 'center';
+  if (game.banner > 0) {
+    ctx.globalAlpha = Math.min(1, game.banner / 40);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 30px system-ui';
+    ctx.fillText('Reach the EXIT together →', W / 2, 140);
+    ctx.globalAlpha = 1;
+  }
+  if (game.state !== 'play') {
+    ctx.fillStyle = '#000b'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = game.state === 'won' ? '#6eff96' : '#ff6b6b';
+    ctx.font = 'bold 54px system-ui';
+    ctx.fillText(game.state === 'won' ? 'You made it out!' : 'Overrun…', W / 2, H / 2 - 10);
+    ctx.fillStyle = '#ccc'; ctx.font = '18px system-ui';
+    ctx.fillText(`${game.kills} zombies punched out in ${Math.floor(game.t / 60)}s — press R to play again`, W / 2, H / 2 + 34);
+  }
+}
+
+function render() {
+  ctx.imageSmoothingEnabled = false;
+  ctx.save();
+  if (cam.shake > 0.5) ctx.translate(rand(-cam.shake, cam.shake), rand(-cam.shake, cam.shake));
+  drawBackground();
+  drawLevel();
+  zombies.filter(z => z.state === 'dead').forEach(drawZombie);
+  zombies.filter(z => z.state !== 'dead').forEach(drawZombie);
+  players.filter(p => p.down).forEach(drawPlayer);
+  players.filter(p => !p.down).forEach(drawPlayer);
+  drawSlime();
+  drawParticles();
+  ctx.restore();
+  drawHUD();
+}
+
+// ---------------------------------------------------------------- loop (fixed 60 Hz)
+let last = performance.now(), acc = 0;
+const STEP = 1000 / 60;
+function frame(now) {
+  acc += Math.min(100, now - last); last = now;
+  while (acc >= STEP) { update(); pressed.clear(); acc -= STEP; }
+  render();
+  requestAnimationFrame(frame);
+}
+reset();
+loadImages().then(() => requestAnimationFrame(frame)).catch(() => {
+  ctx.fillStyle = '#fff'; ctx.font = '16px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('Could not load assets/*.png — run "python3 -m http.server" in this folder and open localhost:8000', W / 2, H / 2);
+});
+</script>
+</body>
+</html>

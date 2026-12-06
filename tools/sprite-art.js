@@ -1,0 +1,335 @@
+// Procedural pixel-art sprite generator.
+// Characters are posed with a tiny skeleton (angles per limb), rasterised into
+// layers, then auto-shaded and outlined. Works in Node (build script) and browsers.
+//
+// Angle convention: 0 = pointing straight down, +90 = pointing forward (facing right),
+// 180 = straight up, -90 = pointing backward. Elbows bend +, knees bend -.
+(function (root) {
+'use strict';
+
+const FW = 64, FH = 64;      // frame size in pixels
+const AX = 30, AY = 62;      // anchor (feet, horizontal body centre) inside a frame
+const FOOT = 59;             // y of the ankle when standing
+const OUT = 0x181220;        // outline colour
+
+const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
+const rgb = h => parseInt(h.slice(1), 16);
+function mul(c, k) {
+  return (clamp(((c >> 16) & 255) * k) << 16) | (clamp(((c >> 8) & 255) * k) << 8) | clamp((c & 255) * k);
+}
+const dir = (a, L) => { const r = a * Math.PI / 180; return [Math.sin(r) * L, Math.cos(r) * L]; };
+const add = (p, q) => [p[0] + q[0], p[1] + q[1]];
+const lerp = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+
+function rng(seed) {
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+class Layer {
+  constructor() { this.w = FW; this.h = FH; this.c = new Int32Array(FW * FH).fill(-1); }
+  set(x, y, c) {
+    x = Math.floor(x); y = Math.floor(y);
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    this.c[y * this.w + x] = c;
+  }
+  get(x, y) { return (x < 0 || y < 0 || x >= this.w || y >= this.h) ? -1 : this.c[y * this.w + x]; }
+  disc(cx, cy, r, c) {
+    for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++)
+      for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
+        const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+        if (dx * dx + dy * dy <= r * r) this.set(x, y, c);
+      }
+  }
+  limb(a, b, ra, rb, c) {
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 2));
+    for (let i = 0; i <= n; i++) { const t = i / n; const p = lerp(a, b, t); this.disc(p[0], p[1], ra + (rb - ra) * t, c); }
+  }
+  poly(pts, c) {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    for (let y = Math.floor(y0); y <= y1; y++)
+      for (let x = Math.floor(x0); x <= x1; x++) {
+        const px = x + 0.5, py = y + 0.5; let inside = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const [xi, yi] = pts[i], [xj, yj] = pts[j];
+          if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+        }
+        if (inside) this.set(x, y, c);
+      }
+  }
+  // Light from top-left: dark rim bottom/right, highlight top/left, then a 1px outline.
+  finish() {
+    const src = this.c.slice(), w = this.w, h = this.h;
+    const op = (x, y) => x >= 0 && y >= 0 && x < w && y < h && src[y * w + x] >= 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, c = src[i];
+      if (c < 0) { if (op(x - 1, y) || op(x + 1, y) || op(x, y - 1) || op(x, y + 1)) this.c[i] = OUT; continue; }
+      if (!op(x + 1, y) || !op(x, y + 1)) this.c[i] = mul(c, 0.68);
+      else if (!op(x + 2, y) || !op(x, y + 2)) this.c[i] = mul(c, 0.86);
+      else if (!op(x - 1, y) || !op(x, y - 1)) this.c[i] = mul(c, 1.2);
+    }
+    return this;
+  }
+  over(top) { for (let i = 0; i < this.c.length; i++) if (top.c[i] >= 0) this.c[i] = top.c[i]; }
+}
+
+// ---------------------------------------------------------------- characters
+const CHARS = {
+  hero1: { // white tank, blue jeans, red wraps
+    thigh: 11, shin: 11, torso: 17, upper: 9, fore: 9, armR: [3.8, 3.2], fistR: 3.7, legR: [4.4, 3.7],
+    skin: '#e3a97a', hair: '#26212e', shirt: '#eceef2', pants: '#3a6cab', belt: '#4a2e22', shoe: '#2b2b31',
+    wrap: '#c8372d', fist: null, kind: 'hero1',
+    shape: [[-5, 0], [5, 0], [6.5, 6], [8.5, 12], [7, 17.5], [-6, 17.5], [-7.5, 12], [-6, 5]],
+  },
+  hero2: { // red sleeveless top, charcoal cargo pants, blonde ponytail, dark gloves
+    thigh: 11, shin: 11, torso: 16, upper: 9, fore: 9, armR: [3.3, 2.9], fistR: 3.5, legR: [4.1, 3.5],
+    skin: '#c4875c', hair: '#ecc85a', shirt: '#d8433a', pants: '#3b3d4a', belt: '#1e1e24', shoe: '#e6e6ea',
+    wrap: null, fist: '#2a2a33', kind: 'hero2',
+    shape: [[-5, 0], [5, 0], [6, 6], [7.5, 12], [6.5, 16.5], [-5.5, 16.5], [-6.5, 12], [-5.5, 5]],
+  },
+  zombie: { // green, torn purple shirt
+    thigh: 10.5, shin: 10.5, torso: 16, upper: 9, fore: 9.5, armR: [3.1, 2.7], fistR: 2.8, legR: [3.9, 3.3],
+    skin: '#8db37a', hair: '#2e3b2a', shirt: '#6a5f8a', pants: '#5b4a3a', belt: '#3a2c22', shoe: '#30282a',
+    eye: '#ff3b2f', kind: 'zombie', seed: 7,
+    shape: [[-5, 0], [5, 0], [6, 6], [7, 12], [6, 16.5], [-5.5, 16.5], [-6.5, 11], [-5.5, 5]],
+  },
+  zombie2: { // grey, rust shirt, navy pants
+    thigh: 10.5, shin: 10.5, torso: 16, upper: 9, fore: 9.5, armR: [3.3, 2.8], fistR: 2.9, legR: [4.1, 3.4],
+    skin: '#a9a58c', hair: '#5a3524', shirt: '#9c5634', pants: '#33475e', belt: '#23232b', shoe: '#3a2f2a',
+    eye: '#ffd02f', kind: 'zombie', seed: 21,
+    shape: [[-5.5, 0], [5.5, 0], [6.5, 6], [7.5, 12], [6.5, 16.5], [-6, 16.5], [-7, 11], [-6, 5]],
+  },
+};
+
+const DEFAULT_POSE = { torso: 0, head: 0, hipX: 0, bob: 0, air: null, hipAbs: null,
+  fArm: [20, 30], bArm: [-10, 30], fLeg: [8, -6], bLeg: [-8, -4], open: 0 };
+
+function drawFrame(S, pose) {
+  const P = Object.assign({}, DEFAULT_POSE, pose);
+  const C = k => (hex => hex ? mul(rgb(hex), k) : null);
+
+  // --- legs relative to the hip, then decide where the hip sits
+  const legFK = ([a, k]) => { const knee = dir(a, S.thigh); const foot = add(knee, dir(a + k, S.shin)); return { a, k, knee, foot }; };
+  const fl = legFK(P.fLeg), bl = legFK(P.bLeg);
+  let hipY;
+  if (P.hipAbs != null) hipY = P.hipAbs;
+  else if (P.air != null) hipY = FOOT - (S.thigh + S.shin) + P.air;
+  else hipY = FOOT - Math.max(fl.foot[1], bl.foot[1]) + P.bob;
+  const hip = [AX + P.hipX, hipY];
+
+  const t = P.torso * Math.PI / 180;
+  const up = [Math.sin(t), -Math.cos(t)], fw = [Math.cos(t), Math.sin(t)];
+  const pt = (f, s) => [hip[0] + fw[0] * f + up[0] * s, hip[1] + fw[1] * f + up[1] * s];
+  const ht = (P.torso + P.head) * Math.PI / 180;
+  const hup = [Math.sin(ht), -Math.cos(ht)], hfw = [Math.cos(ht), Math.sin(ht)];
+  const neck = pt(0.5, S.torso);
+  const headC = [neck[0] + hfw[0] * 1.5 + hup[0] * 6.5, neck[1] + hfw[1] * 1.5 + hup[1] * 6.5];
+
+  const drawLeg = (L, leg, joint, k) => {
+    const knee = add(joint, leg.knee), foot = add(joint, leg.foot);
+    L.limb(joint, knee, S.legR[0], (S.legR[0] + S.legR[1]) / 2, C(k)(S.pants));
+    L.limb(knee, foot, S.legR[1] + 0.2, S.legR[1], C(k)(S.pants));
+    const toe = add(foot, dir(leg.a + leg.k + 90, 4));
+    L.limb(add(foot, [0, 0.5]), add(toe, [0, 0.5]), 2.7, 2.2, C(k)(S.shoe));
+    if (S.kind === 'zombie') L.limb(lerp(knee, foot, 0.55), foot, 1.2, 1.2, C(k * 1.1)(S.skin)); // torn pant leg
+  };
+  const drawArm = (L, arm, sh, k) => {
+    const [a, e] = arm;
+    const elbow = add(sh, dir(a, S.upper)), hand = add(elbow, dir(a + e, S.fore));
+    L.limb(sh, elbow, S.armR[0], (S.armR[0] + S.armR[1]) / 2, C(k)(S.skin));
+    L.limb(elbow, hand, S.armR[1], S.armR[1] - 0.2, C(k)(S.skin));
+    if (S.kind === 'zombie') L.limb(sh, lerp(sh, elbow, 0.5), S.armR[0] + 0.4, S.armR[0] + 0.2, C(k)(S.shirt));
+    if (S.kind === 'hero2') L.limb(sh, lerp(sh, elbow, 0.2), S.armR[0] + 0.5, S.armR[0] + 0.3, C(k)(S.shirt));
+    if (S.wrap) L.limb(lerp(elbow, hand, 0.6), lerp(elbow, hand, 0.85), S.armR[1] + 0.3, S.armR[1] + 0.3, C(k)(S.wrap));
+    const fist = add(hand, dir(a + e, 1.5));
+    L.disc(fist[0], fist[1], S.fistR, C(k)(S.fist || S.skin));
+    if (S.kind === 'zombie') { // claws
+      const tip = add(fist, dir(a + e, 3.2));
+      L.limb(fist, tip, 1.2, 0.6, C(k * 0.95)(S.skin));
+      L.limb(fist, add(tip, dir(a + e + 40, 1.5)), 1, 0.5, C(k * 0.95)(S.skin));
+    }
+  };
+
+  const frame = new Layer();
+  const backArm = new Layer(); drawArm(backArm, P.bArm, pt(-2, S.torso - 3), 0.72); frame.over(backArm.finish());
+  const backLeg = new Layer(); drawLeg(backLeg, bl, pt(-1.5, 0), 0.76); frame.over(backLeg.finish());
+
+  // --- body: shirt, belt/pants block, head
+  const body = new Layer();
+  const k1 = C(1);
+  if (S.kind === 'hero2') body.limb(add(headC, [-5, -2]), add(headC, [-11, 5]), 2.8, 1.6, k1(S.hair)); // ponytail
+  body.poly(S.shape.map(([f, s]) => pt(f, s)), k1(S.shirt));
+  if (S.kind === 'zombie') { // tears in the shirt show skin
+    const r = rng(S.seed);
+    for (let i = 0; i < 7; i++) { const p = pt(-5 + r() * 10, 4 + r() * 10); body.disc(p[0], p[1], 0.8 + r() * 0.9, k1(S.skin)); }
+  }
+  body.poly([pt(-6.5, -3), pt(6.5, -3), pt(6.8, 4), pt(-6.8, 4)], k1(S.pants));
+  body.poly([pt(-6.8, 2.6), pt(6.8, 2.6), pt(6.8, 4.1), pt(-6.8, 4.1)], k1(S.belt));
+  body.limb(neck, lerp(neck, headC, 0.6), 2.8, 2.8, k1(S.skin));
+  drawHead(body, S, headC, hfw, hup, P);
+  frame.over(body.finish());
+
+  const frontLeg = new Layer(); drawLeg(frontLeg, fl, pt(1.5, 0), 1); frame.over(frontLeg.finish());
+  const frontArm = new Layer(); drawArm(frontArm, P.fArm, pt(2, S.torso - 3), 1); frame.over(frontArm.finish());
+  return frame;
+}
+
+function drawHead(L, S, c, fw, up, P) {
+  const at = (f, s) => [c[0] + fw[0] * f + up[0] * s, c[1] + fw[1] * f + up[1] * s];
+  const skin = rgb(S.skin), hair = rgb(S.hair);
+  const dot = (p, col) => L.set(p[0], p[1], col);
+  if (S.kind === 'hero1') {
+    L.disc(...at(-1, 1.2), 6.4, hair);
+    L.disc(...at(-3, 6), 2.2, hair); L.disc(...at(0, 6.6), 2.2, hair); L.disc(...at(-5.5, 3.5), 2, hair);
+    L.disc(...at(1.2, -1), 5.4, skin);
+    L.disc(...at(2.6, -3.3), 3.9, skin);              // jaw
+    L.disc(...at(-1, 2.6), 3, hair);                  // hairline
+    dot(at(3.3, 0.3), 0x1a1418); dot(at(3.3, -0.7), 0x1a1418);
+    dot(at(2.5, 1.6), hair); dot(at(3.5, 1.6), hair); // brow
+    dot(at(-1, -0.8), mul(skin, 0.75));               // ear
+  } else if (S.kind === 'hero2') {
+    L.disc(...at(-0.8, 1), 6.2, hair);
+    L.disc(...at(1.2, -1), 5.2, skin);
+    L.disc(...at(2.4, -3), 3.6, skin);
+    L.disc(...at(0.5, 3.2), 3.4, hair);               // fringe
+    L.disc(...at(3, 3.4), 2, hair);
+    for (let f = -6; f <= 1; f++) dot(at(f, 3.2), rgb('#d8433a')); // headband
+    dot(at(3.2, 0.2), 0x1a1418); dot(at(3.2, -0.8), 0x1a1418);
+  } else { // zombie
+    L.disc(...at(0, 0), 5.9, skin);
+    L.disc(...at(2.2, -3.4), 3.6, skin);
+    const r = rng(S.seed + 3);
+    for (let i = 0; i < 6; i++) dot(at(-4 + r() * 6, 4 + r() * 2), hair); // patchy hair
+    L.disc(...at(2.6, 0.2), 1.4, mul(skin, 0.55));    // sunken socket
+    dot(at(3.1, 0.2), rgb(S.eye));
+    const jaw = -3.6 - P.open;                         // open mouth
+    dot(at(4.2, -2.6), 0x2a0e12); dot(at(4.2, jaw), 0x2a0e12); dot(at(3.6, jaw + 0.5), 0x2a0e12);
+    dot(at(4.6, -2.6), 0xe8e0c8);                      // tooth
+  }
+}
+
+// ---------------------------------------------------------------- animations
+const range = n => Array.from({ length: n }, (_, i) => i);
+const TAU = Math.PI * 2;
+
+function heroAnims() {
+  const guardLegs = { fLeg: [16, -10], bLeg: [-17, -4] };
+  return [
+    { name: 'idle', fps: 6, loop: true, frames: range(4).map(i => {
+      const b = [0, 1, 1, 0][i];
+      return { ...guardLegs, torso: 7, bob: b, fArm: [38 + b * 3, 108], bArm: [24, 118 - b * 4], head: b ? 2 : 0 };
+    }) },
+    { name: 'run', fps: 12, loop: true, frames: range(6).map(i => {
+      const p = i / 6 * TAU, s = Math.sin(p);
+      const knee = ph => -(12 + 52 * Math.max(0, Math.cos(ph + 0.9)));
+      return { torso: 12, fLeg: [38 * s, knee(p)], bLeg: [-38 * s, knee(p + Math.PI)],
+        fArm: [15 - 40 * s, 85], bArm: [15 + 40 * s, 85] };
+    }) },
+    { name: 'jump', fps: 8, loop: false, frames: [
+      { air: -3, torso: 6, fLeg: [50, -85], bLeg: [-4, -55], fArm: [135, 35], bArm: [95, 45] },
+      { air: -3, torso: 4, fLeg: [55, -95], bLeg: [0, -65], fArm: [145, 25], bArm: [105, 40] },
+    ] },
+    { name: 'fall', fps: 8, loop: true, frames: [
+      { air: -1, torso: 0, fLeg: [22, -30], bLeg: [-14, -22], fArm: [110, 25], bArm: [130, 10] },
+      { air: -1, torso: 0, fLeg: [24, -34], bLeg: [-12, -18], fArm: [115, 20], bArm: [125, 15] },
+    ] },
+    { name: 'punch', fps: 18, loop: false, frames: [
+      { torso: 2, fLeg: [18, -8], bLeg: [-18, -4], fArm: [30, 125], bArm: [24, 118] },
+      { torso: 16, fLeg: [26, -10], bLeg: [-24, -2], fArm: [87, 2], bArm: [18, 125], head: -4 },
+      { torso: 11, fLeg: [22, -10], bLeg: [-22, -3], fArm: [68, 45], bArm: [22, 120] },
+    ] },
+    { name: 'punch2', fps: 18, loop: false, frames: [
+      { torso: 0, fLeg: [18, -8], bLeg: [-18, -4], fArm: [40, 110], bArm: [10, 130] },
+      { torso: 22, hipX: 3, fLeg: [28, -14], bLeg: [-30, -2], fArm: [0, 150], bArm: [92, -4], head: -4 },
+      { torso: 12, fLeg: [22, -10], bLeg: [-22, -3], fArm: [36, 110], bArm: [60, 50] },
+    ] },
+    { name: 'hurt', fps: 10, loop: false, frames: [
+      { torso: -18, head: -14, fLeg: [8, -12], bLeg: [-22, -6], fArm: [40, 100], bArm: [-35, 60] },
+      { torso: -24, head: -18, fLeg: [12, -16], bLeg: [-24, -8], fArm: [30, 110], bArm: [-50, 60] },
+    ] },
+    { name: 'ko', fps: 8, loop: false, frames: [
+      { torso: -32, head: -15, fLeg: [30, -60], bLeg: [8, -50], fArm: [150, 30], bArm: [170, 20] },
+      { hipAbs: 50, torso: -60, head: -10, fLeg: [60, -30], bLeg: [50, -40], fArm: [180, 20], bArm: [-160, 20] },
+      { hipAbs: 56, hipX: 2, torso: -84, head: -4, fLeg: [80, -12], bLeg: [76, -18], fArm: [-120, 10], bArm: [-140, 10] },
+      { hipAbs: 57, hipX: 2, torso: -90, head: 0, fLeg: [88, -4], bLeg: [84, -8], fArm: [-95, 5], bArm: [-100, 5] },
+    ] },
+  ];
+}
+
+function zombieAnims() {
+  return [
+    { name: 'idle', fps: 5, loop: true, frames: range(4).map(i => {
+      const s = Math.sin(i / 4 * TAU) * 6;
+      return { torso: 26, head: 16, fLeg: [12, -14], bLeg: [-12, -8], fArm: [52 + s, 18], bArm: [44 - s, 22], open: i % 2 };
+    }) },
+    { name: 'run', fps: 14, loop: true, frames: range(6).map(i => {
+      const p = i / 6 * TAU, s = Math.sin(p);
+      const knee = ph => -(16 + 58 * Math.max(0, Math.cos(ph + 0.9)));
+      return { torso: 34, head: 6, fLeg: [44 * s, knee(p)], bLeg: [-44 * s, knee(p + Math.PI)],
+        fArm: [86 + 14 * s, 6], bArm: [80 - 14 * s, 12], open: 1 + (i % 2) };
+    }) },
+    { name: 'jump', fps: 8, loop: false, frames: [
+      { air: -4, torso: 28, fLeg: [55, -90], bLeg: [-10, -60], fArm: [135, 10], bArm: [120, 20], open: 2 },
+      { air: -4, torso: 30, fLeg: [60, -100], bLeg: [-5, -70], fArm: [125, 5], bArm: [112, 15], open: 2 },
+    ] },
+    { name: 'fall', fps: 8, loop: true, frames: [
+      { air: -1, torso: 22, fLeg: [26, -36], bLeg: [-16, -26], fArm: [105, 10], bArm: [95, 20], open: 1 },
+    ] },
+    { name: 'attack', fps: 14, loop: false, frames: [
+      { torso: 16, head: 4, fLeg: [16, -10], bLeg: [-18, -6], fArm: [160, -10], bArm: [150, 0], open: 2 },
+      { torso: 34, head: 8, fLeg: [26, -14], bLeg: [-24, -4], fArm: [112, 0], bArm: [100, 6], open: 3 },
+      { torso: 44, head: 10, fLeg: [28, -16], bLeg: [-26, -4], fArm: [58, 10], bArm: [48, 14], open: 2 },
+      { torso: 32, head: 10, fLeg: [20, -12], bLeg: [-20, -6], fArm: [70, 16], bArm: [62, 18], open: 1 },
+    ] },
+    { name: 'hurt', fps: 10, loop: false, frames: [
+      { torso: 4, head: -20, fLeg: [8, -14], bLeg: [-20, -8], fArm: [-10, 30], bArm: [-30, 30], open: 3 },
+      { torso: -4, head: -24, fLeg: [12, -18], bLeg: [-22, -10], fArm: [-20, 40], bArm: [-40, 35], open: 2 },
+    ] },
+    { name: 'die', fps: 9, loop: false, frames: [
+      { torso: 12, head: -10, fLeg: [22, -50], bLeg: [0, -60], fArm: [-10, 30], bArm: [-25, 30], open: 3 },
+      { hipAbs: 50, torso: 48, head: 10, fLeg: [-10, -70], bLeg: [-20, -60], fArm: [60, 20], bArm: [40, 20], open: 2 },
+      { hipAbs: 55, hipX: -1, torso: 78, head: 6, fLeg: [-50, -40], bLeg: [-60, -30], fArm: [100, 10], bArm: [90, 10], open: 2 },
+      { hipAbs: 57, hipX: -3, torso: 90, head: 0, fLeg: [-84, -6], bLeg: [-80, -10], fArm: [95, 0], bArm: [88, 4], open: 1 },
+      { hipAbs: 57, hipX: -3, torso: 91, head: 2, fLeg: [-88, -2], bLeg: [-84, -6], fArm: [92, 0], bArm: [86, 2], open: 0 },
+    ] },
+    { name: 'rise', fps: 10, loop: true, frames: range(4).map(i => { // clawing up out of the ground
+      const s = Math.sin(i / 4 * TAU) * 14;
+      return { torso: 12, head: -12, fLeg: [10, -10], bLeg: [-10, -8], fArm: [168 + s, -18], bArm: [150 - s, -10], open: 2 + (i % 2) };
+    }) },
+    { name: 'burst', fps: 12, loop: true, frames: range(4).map(i => { // tearing out of a wall
+      const p = i / 4 * TAU, s = Math.sin(p);
+      return { torso: 40, head: 4, fLeg: [30 * s, -30], bLeg: [-30 * s, -30], fArm: [100 + 18 * s, -4], bArm: [92 - 18 * s, 4], open: 3 };
+    }) },
+  ];
+}
+
+function buildSheet(charKey) {
+  const S = CHARS[charKey];
+  const anims = S.kind === 'zombie' ? zombieAnims() : heroAnims();
+  const cols = Math.max(...anims.map(a => a.frames.length));
+  const w = cols * FW, h = anims.length * FH;
+  const rgba = new Uint8Array(w * h * 4);
+  const meta = { frameW: FW, frameH: FH, anchorX: AX, anchorY: AY, anims: {} };
+  anims.forEach((anim, row) => {
+    meta.anims[anim.name] = { row, frames: anim.frames.length, fps: anim.fps, loop: anim.loop };
+    anim.frames.forEach((pose, col) => {
+      const L = drawFrame(S, pose);
+      for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
+        const c = L.c[y * FW + x]; if (c < 0) continue;
+        const o = ((row * FH + y) * w + col * FW + x) * 4;
+        rgba[o] = (c >> 16) & 255; rgba[o + 1] = (c >> 8) & 255; rgba[o + 2] = c & 255; rgba[o + 3] = 255;
+      }
+    });
+  });
+  return { width: w, height: h, rgba, meta };
+}
+
+const api = { buildSheet, CHARACTERS: Object.keys(CHARS) };
+if (typeof module !== 'undefined' && module.exports) module.exports = api;
+else root.SpriteArt = api;
+})(typeof self !== 'undefined' ? self : this);
